@@ -12,6 +12,18 @@
 
 import type { DocumentPickerAsset } from 'expo-document-picker';
 
+import {
+  construirRutaStorage,
+  ErrorArchivoInseguro,
+  prepararArchivoSeguro,
+} from '@/application/security/fileSecurity';
+import {
+  esFechaISOValida,
+  esHoraValida,
+  esUUIDValido,
+  exigirUUID,
+  sanitizeInput,
+} from '@/application/security/sanitizer';
 import { generadorFormatoPDFService } from '@/application/services/GeneradorFormatoPDFService';
 import type {
   DocumentoSolicitud,
@@ -23,12 +35,13 @@ import type {
   RolUsuario,
   SolicitudReserva,
 } from '@/domain/models';
+import { repositorios } from '@/infrastructure/repositories';
 import { supabase } from '@/infrastructure/supabase/supabaseClient';
-import { BUCKETS, TABLAS } from '@/infrastructure/supabase/tables';
+import { BUCKETS, TABLAS, VISTAS } from '@/infrastructure/supabase/tables';
 
-// Nombres de buckets para almacenamiento
-const BUCKET_IDENTIFICACIONES = 'identificaciones';
-const BUCKET_FALLBACK_STORAGE = BUCKETS.documentosSolicitud ?? 'documentos-solicitud';
+// Nombres de buckets privados para almacenamiento
+const BUCKET_IDENTIFICACIONES = BUCKETS.identificaciones;
+const BUCKET_FALLBACK_STORAGE = BUCKETS.documentosSolicitud;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Tipos del Controlador
@@ -100,6 +113,14 @@ class SolicitudUsuarioController {
     horaInicio: string,
     horaFin: string,
   ): Promise<ResultadoValidacion> {
+    // 0. Validación defensiva de identificadores y formatos (Anti-IDOR)
+    if (!esUUIDValido(espacio.id) || !esUUIDValido(perfil.id)) {
+      return { ok: false, error: 'Identificador de espacio o usuario inválido.' };
+    }
+    if (!esFechaISOValida(fechaISO) || !esHoraValida(horaInicio) || !esHoraValida(horaFin)) {
+      return { ok: false, error: 'La fecha o el horario seleccionado no tiene un formato válido.' };
+    }
+
     // 1. Regla: Espacio exclusivo para alumnos de posgrado
     if (espacio.exclusivo_alumnos_posgrado) {
       const rolesPermitidos: RolUsuario[] = ['estudiante_posgrado', 'administrador'];
@@ -138,9 +159,9 @@ class SolicitudUsuarioController {
     // 4. Calcular hora_fin_limpieza (+1 hora posterior)
     const horaFinLimpieza = sumarMinutos(horaFin, 60);
 
-    // 5. Consultar solicitudes existentes en la misma fecha y espacio
+    // 5. Consultar disponibilidad desde la vista pública sanitizada (Anti-IDOR: sin usuario_id ni tema_evento)
     const { data: solicitudesExistentes, error: dbError } = await supabase
-      .from(TABLAS.solicitudesReservas)
+      .from(VISTAS.calendarioPublico)
       .select('id, hora_inicio, hora_fin, hora_fin_limpieza, estado')
       .eq('espacio_id', espacio.id)
       .eq('fecha_evento', fechaISO)
@@ -207,71 +228,73 @@ class SolicitudUsuarioController {
     archivoSeleccionado: DocumentPickerAsset,
     rol: RolUsuario,
   ): Promise<{ path: string; url: string | null }> {
-    // Validar y normalizar tipo MIME exacto según extensión
-    const nombreLower = archivoSeleccionado.name.toLowerCase();
-    let mimeType = archivoSeleccionado.mimeType ?? 'application/pdf';
-    if (nombreLower.endsWith('.pdf')) {
-      mimeType = 'application/pdf';
-    } else if (nombreLower.endsWith('.png')) {
-      mimeType = 'image/png';
-    } else if (nombreLower.endsWith('.jpg') || nombreLower.endsWith('.jpeg')) {
-      mimeType = 'image/jpeg';
+    const uid = exigirUUID(usuarioId, 'identificador del usuario');
+    const sid = exigirUUID(solicitudId, 'identificador de la solicitud');
+    const tipoDocumento = rol === 'publico_general' ? 'ine_externo' : 'credencial_posgrado';
+
+    // 1. Validación estricta anti Web Shells, doble extensión, magic bytes, 5 MB y re-codificación
+    let archivoSeguro;
+    try {
+      archivoSeguro = await prepararArchivoSeguro(archivoSeleccionado, {
+        prefijoNombre: tipoDocumento,
+      });
+    } catch (err) {
+      if (err instanceof ErrorArchivoInseguro) {
+        void repositorios.auditoria.registrar({
+          evento: 'ARCHIVO_RECHAZADO_SEGURIDAD',
+          severidad: 'WARNING',
+          usuario_id: uid,
+          tabla_afectada: TABLAS.documentosSolicitud,
+          detalle: {
+            solicitud_id: sid,
+            nombre_archivo: sanitizeInput(archivoSeleccionado.name, 160),
+            mime_declarado: archivoSeleccionado.mimeType ?? null,
+            tamano_declarado: archivoSeleccionado.size ?? null,
+            motivo: err.message,
+          },
+        });
+      }
+      throw err;
     }
 
-    const mimePermitidos = ['application/pdf', 'image/jpeg', 'image/png'];
-    if (!mimePermitidos.includes(mimeType)) {
-      throw new Error(
-        `Formato de archivo no admitido: ${mimeType}. Por favor carga un documento PDF o imagen JPEG/PNG.`,
-      );
-    }
+    // 2. Ruta segura obligatoria en bucket privado: `${userId}/${solicitudId}/${nombreSeguro}`
+    const path = construirRutaStorage(uid, sid, archivoSeguro.nombreSeguro);
 
-    // Ruta institucional en Storage: {usuario_id}/{solicitud_id}/identificacion/{nombre}
-    const path = `${usuarioId}/${solicitudId}/identificacion/${archivoSeleccionado.name}`;
-
-    // Convertir URI a Blob asegurando el MIME Type exacto para el navegador
-    const response = await fetch(archivoSeleccionado.uri);
-    const rawBlob = await response.blob();
-    const blob = new Blob([rawBlob], { type: mimeType });
-
-    // Intentar subir al bucket 'identificaciones' (con fallback seguro a 'documentos-solicitud')
-    let bucketElegido = BUCKET_IDENTIFICACIONES;
+    // 3. Subir binario limpio al bucket PRIVADO 'identificaciones' (fallback controlado si no existe)
+    let bucketElegido: string = BUCKET_IDENTIFICACIONES;
     let { error: uploadError } = await supabase.storage
       .from(BUCKET_IDENTIFICACIONES)
-      .upload(path, blob, { contentType: mimeType, upsert: true });
+      .upload(path, archivoSeguro.datos, {
+        contentType: archivoSeguro.mimeType,
+        upsert: true,
+      });
 
     if (uploadError && /bucket.*not.*found/i.test(uploadError.message)) {
       bucketElegido = BUCKET_FALLBACK_STORAGE;
       const resFallback = await supabase.storage
         .from(BUCKET_FALLBACK_STORAGE)
-        .upload(path, blob, { contentType: mimeType, upsert: true });
+        .upload(path, archivoSeguro.datos, {
+          contentType: archivoSeguro.mimeType,
+          upsert: true,
+        });
       uploadError = resFallback.error;
     }
 
     if (uploadError) {
-      if (/bucket.*not.*found/i.test(uploadError.message)) {
-        console.warn(
-          '[SolicitudUsuarioController] Los buckets de almacenamiento aún no han sido creados en Supabase. Se guardará la referencia del documento.',
-        );
-      } else {
-        throw new Error(`Error al subir la identificación oficial al almacenamiento: ${uploadError.message}`);
-      }
+      throw new Error(
+        `Error al subir la identificación oficial al almacenamiento seguro: ${uploadError.message}`,
+      );
     }
 
-    // Obtener URL pública o firmada
-    const { data: urlData } = supabase.storage.from(bucketElegido).getPublicUrl(path);
-    const url = urlData?.publicUrl || archivoSeleccionado.uri || path;
-
-    // Registrar en public.documentos_solicitud
-    const tipoDocumento = rol === 'publico_general' ? 'ine_externo' : 'credencial_posgrado';
-
+    // 4. Registrar referencia privada en `documentos_solicitud` (NUNCA se guarda URL pública)
     const nuevoDocumento: NuevoDocumentoSolicitud = {
-      solicitud_id: solicitudId,
+      solicitud_id: sid,
       tipo_documento: tipoDocumento,
-      nombre_archivo: archivoSeleccionado.name,
+      nombre_archivo: archivoSeguro.nombreOriginalSanitizado,
       storage_path: path,
       storage_bucket: bucketElegido,
-      url_descarga: url,
-      mime_type: mimeType,
+      url_descarga: null,
+      mime_type: archivoSeguro.mimeType,
     };
 
     const { error: insertError } = await supabase
@@ -282,7 +305,7 @@ class SolicitudUsuarioController {
       throw new Error(`Error al registrar el documento en la base de datos: ${insertError.message}`);
     }
 
-    return { path, url };
+    return { path, url: null };
   }
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -318,6 +341,13 @@ class SolicitudUsuarioController {
       archivoIdentificacion,
     } = params;
 
+    const uid = exigirUUID(perfil.id, 'identificador del usuario');
+    const eid = exigirUUID(espacio.id, 'identificador del espacio');
+    const temaSanitizado = sanitizeInput(temaEvento, 500);
+    if (!temaSanitizado) {
+      throw new Error('Por favor describe un tema o motivo válido para el evento.');
+    }
+
     // Paso 1: Re-validar reglas de negocio
     const validacion = await this.validarDisponibilidadYReglas(
       espacio,
@@ -332,13 +362,13 @@ class SolicitudUsuarioController {
 
     // Paso 2: Insert en public.solicitudes_reservas
     const insertPayload = {
-      usuario_id: perfil.id,
-      espacio_id: espacio.id,
+      usuario_id: uid,
+      espacio_id: eid,
       fecha_evento: fechaISO,
       hora_inicio: horaInicio,
       hora_fin: horaFin,
       hora_fin_limpieza: horaFinLimpieza,
-      tema_evento: temaEvento.trim(),
+      tema_evento: temaSanitizado,
       estado: 'pendiente' satisfies EstadoSolicitud,
     };
 
@@ -382,6 +412,7 @@ class SolicitudUsuarioController {
    * - Historial de estados (bitácora de auditoría)
    */
   async obtenerMisSolicitudes(usuarioId: string): Promise<SolicitudConDetalles[]> {
+    if (!esUUIDValido(usuarioId)) return [];
     const { data: solicitudes, error } = await supabase
       .from(TABLAS.solicitudesReservas)
       .select('*')
@@ -431,6 +462,10 @@ class SolicitudUsuarioController {
     usuarioId: string,
     motivo: string,
   ): Promise<{ ok: boolean; error?: string }> {
+    if (!esUUIDValido(solicitudId) || !esUUIDValido(usuarioId)) {
+      return { ok: false, error: 'Identificador de solicitud o usuario inválido.' };
+    }
+
     const { data: solicitud, error: fetchError } = await supabase
       .from(TABLAS.solicitudesReservas)
       .select('id, usuario_id, estado')
@@ -454,11 +489,13 @@ class SolicitudUsuarioController {
       };
     }
 
+    const motivoSanitizado = sanitizeInput(motivo, 500) || 'Cancelada por el solicitante.';
+
     const { error: updateError } = await supabase
       .from(TABLAS.solicitudesReservas)
       .update({
         estado: 'cancelada' satisfies EstadoSolicitud,
-        motivo_rechazo_cancelacion: motivo.trim() || 'Cancelada por el solicitante.',
+        motivo_rechazo_cancelacion: motivoSanitizado,
       })
       .eq('id', solicitudId);
 
@@ -480,6 +517,9 @@ class SolicitudUsuarioController {
     usuarioId: string,
     onCambio: (solicitudes: SolicitudConDetalles[]) => void,
   ): () => void {
+    if (!esUUIDValido(usuarioId)) {
+      return () => {};
+    }
     const canal = supabase
       .channel(`mis-solicitudes-${usuarioId}-${Math.random().toString(36).slice(2, 7)}`)
       .on(

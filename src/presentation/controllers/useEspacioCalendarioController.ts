@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { esUUIDValido } from '@/application/security/sanitizer';
 import type { Espacio, ISODate, SolicitudReservaCalendario } from '@/domain/models';
 import type { EstadoEnVivo } from '@/domain/repositories';
 import {
@@ -53,7 +54,12 @@ export function useEspacioCalendarioController(espacioId: string | undefined) {
   // ── Carga del espacio ──────────────────────────────────────────────────────
   const cargarEspacio = useCallback(
     async (silencioso = false) => {
-      if (!espacioId) return;
+      if (!espacioId || !esUUIDValido(espacioId)) {
+        setEspacio(null);
+        setErrorEspacio(null);
+        setCargandoEspacio(false);
+        return;
+      }
       if (!silencioso) setCargandoEspacio(true);
       try {
         setEspacio(await controller.obtenerEspacioPorId(espacioId));
@@ -72,7 +78,12 @@ export function useEspacioCalendarioController(espacioId: string | undefined) {
   const reqRef = useRef(0);
   const cargarReservas = useCallback(
     async (silencioso = false) => {
-      if (!espacioId) return;
+      if (!espacioId || !esUUIDValido(espacioId)) {
+        setReservas([]);
+        setErrorReservas(null);
+        setCargandoReservas(false);
+        return;
+      }
       const id = ++reqRef.current;
       if (!silencioso) setCargandoReservas(true);
       try {
@@ -108,7 +119,7 @@ export function useEspacioCalendarioController(espacioId: string | undefined) {
   const recargarReservas = useDebouncedCallback(() => void cargarReservas(true), 300);
 
   useEffect(() => {
-    if (!espacioId) return;
+    if (!espacioId || !esUUIDValido(espacioId)) return;
     return controller.suscribirCambiosEnVivo({
       tablas: ['solicitudes_reservas', 'espacios'],
       espacioId,

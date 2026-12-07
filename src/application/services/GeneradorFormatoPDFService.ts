@@ -9,8 +9,9 @@ import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { Platform } from 'react-native';
 
+import { construirRutaStorage } from '@/application/security/fileSecurity';
+import { escapeHtml, exigirUUID } from '@/application/security/sanitizer';
 import type {
-  DocumentoSolicitud,
   Espacio,
   NuevoDocumentoSolicitud,
   PerfilUsuario,
@@ -18,13 +19,13 @@ import type {
 } from '@/domain/models';
 import { formatearFechaLarga } from '@/domain/usecases/calendario';
 import { supabase } from '@/infrastructure/supabase/supabaseClient';
-import { TABLAS } from '@/infrastructure/supabase/tables';
+import { BUCKETS, TABLAS } from '@/infrastructure/supabase/tables';
 
 import { LOGO_SIPV_DATA_URI, LOGO_UJAT_DATA_URI } from './logosInstitucionales';
 
-// Nombres de buckets institucionales
-const BUCKET_FORMATOS_PDF = 'formatos_pdf';
-const BUCKET_FALLBACK = 'documentos-solicitud';
+// Nombres de buckets privados institucionales
+const BUCKET_FORMATOS_PDF = BUCKETS.formatosPdf;
+const BUCKET_FALLBACK = BUCKETS.documentosSolicitud;
 
 /**
  * Traduce el tipo de rol de usuario a una denominación formal universitaria.
@@ -361,9 +362,9 @@ export function generarHTMLFormatoCICTAT(
 
   <!-- Banda de Folio y Fecha -->
   <div class="meta-banda">
-    <div><strong>FOLIO:</strong> CICTAT-${folioCorto}</div>
-    <div><strong>FECHA DE REGISTRO:</strong> ${fechaRegistro}</div>
-    <div><strong>ESTADO:</strong> <span class="badge-estado" style="${solicitud.estado === 'rechazada' ? 'background-color: #D97706;' : ''}">${obtenerEtiquetaEstadoFormal(solicitud.estado)}</span></div>
+    <div><strong>FOLIO:</strong> CICTAT-${escapeHtml(folioCorto)}</div>
+    <div><strong>FECHA DE REGISTRO:</strong> ${escapeHtml(fechaRegistro)}</div>
+    <div><strong>ESTADO:</strong> <span class="badge-estado" style="${solicitud.estado === 'rechazada' ? 'background-color: #D97706;' : ''}">${escapeHtml(obtenerEtiquetaEstadoFormal(solicitud.estado))}</span></div>
   </div>
 
   <!-- Tabla 1: Datos del Solicitante -->
@@ -371,27 +372,27 @@ export function generarHTMLFormatoCICTAT(
   <table class="tabla-datos">
     <tr>
       <th>Nombre Completo:</th>
-      <td><strong>${usuario.nombre_completo || 'No especificado'}</strong></td>
+      <td><strong>${escapeHtml(usuario.nombre_completo || 'No especificado')}</strong></td>
     </tr>
     <tr>
       <th>Correo Electrónico:</th>
-      <td>${usuario.correo || 'No especificado'}</td>
+      <td>${escapeHtml(usuario.correo || 'No especificado')}</td>
     </tr>
     <tr>
       <th>Teléfono de Contacto:</th>
-      <td>${usuario.telefono || 'No proporcionado'}</td>
+      <td>${escapeHtml(usuario.telefono || 'No proporcionado')}</td>
     </tr>
     <tr>
       <th>Tipo de Usuario:</th>
-      <td>${obtenerEtiquetaRolFormal(usuario.rol)}</td>
+      <td>${escapeHtml(obtenerEtiquetaRolFormal(usuario.rol))}</td>
     </tr>
     <tr>
       <th>Matrícula UJAT:</th>
-      <td>${usuario.matricula ? usuario.matricula : 'No aplica (Público General / Externo)'}</td>
+      <td>${escapeHtml(usuario.matricula ? usuario.matricula : 'No aplica (Público General / Externo)')}</td>
     </tr>
     <tr>
       <th>Dependencia / Procedencia:</th>
-      <td>${usuario.dependencia_procedencia || 'CICTAT — Universidad Juárez Autónoma de Tabasco'}</td>
+      <td>${escapeHtml(usuario.dependencia_procedencia || 'CICTAT — Universidad Juárez Autónoma de Tabasco')}</td>
     </tr>
   </table>
 
@@ -400,33 +401,33 @@ export function generarHTMLFormatoCICTAT(
   <table class="tabla-datos">
     <tr>
       <th>Espacio Solicitado:</th>
-      <td><strong>${espacio.nombre}</strong> (${espacio.codigo_espacio})</td>
+      <td><strong>${escapeHtml(espacio.nombre)}</strong> (${escapeHtml(espacio.codigo_espacio)})</td>
     </tr>
     <tr>
       <th>Capacidad Máxima:</th>
-      <td>${espacio.capacidad} personas</td>
+      <td>${escapeHtml(espacio.capacidad)} personas</td>
     </tr>
     <tr>
       <th>Fecha Programada:</th>
-      <td><strong>${formatearFechaLarga(solicitud.fecha_evento)}</strong> (${solicitud.fecha_evento})</td>
+      <td><strong>${escapeHtml(formatearFechaLarga(solicitud.fecha_evento))}</strong> (${escapeHtml(solicitud.fecha_evento)})</td>
     </tr>
     <tr>
       <th>Horario Solicitado:</th>
       <td>
-        <strong>${solicitud.hora_inicio} a ${solicitud.hora_fin} hrs</strong>
+        <strong>${escapeHtml(solicitud.hora_inicio)} a ${escapeHtml(solicitud.hora_fin)} hrs</strong>
         <span class="nota-limpieza">
-          * Bloque Institucional de Limpieza (+1 hora posterior): Espacio ocupado y protegido hasta las ${horaFinLimpiezaTexto} hrs.
+          * Bloque Institucional de Limpieza (+1 hora posterior): Espacio ocupado y protegido hasta las ${escapeHtml(horaFinLimpiezaTexto)} hrs.
         </span>
       </td>
     </tr>
     <tr>
       <th>Equipamiento e Infraestructura:</th>
-      <td>${textoEquipamiento}</td>
+      <td>${escapeHtml(textoEquipamiento)}</td>
     </tr>
     <tr>
       <th>Tema / Descripción del Evento:</th>
       <td>
-        <div class="tema-caja">${solicitud.tema_evento || 'Sin descripción ingresada'}</div>
+        <div class="tema-caja">${escapeHtml(solicitud.tema_evento || 'Sin descripción ingresada')}</div>
       </td>
     </tr>
   </table>
@@ -461,29 +462,30 @@ export function generarHTMLFormatoCICTAT(
 }
 
 /**
- * Genera el archivo PDF a partir de los datos de la solicitud y lo sube al bucket de Supabase Storage.
- * Retorna la URI local y la URL pública (si está disponible).
+ * Genera el archivo PDF a partir de los datos de la solicitud y lo sube al bucket
+ * privado `formatos_pdf` de Supabase Storage (sin URLs públicas).
+ * Retorna la URI local y la ruta/bucket registrados en Storage.
  */
 export async function generarYSubirPDFPrellenado(
   usuario: PerfilUsuario,
   espacio: Espacio,
   solicitud: SolicitudReserva,
-): Promise<{ uri: string; publicUrl: string | null }> {
+): Promise<{ uri: string; publicUrl: string | null; storagePath: string; storageBucket: string }> {
+  const uid = exigirUUID(usuario.id, 'identificador del usuario');
+  const sid = exigirUUID(solicitud.id, 'identificador de la solicitud');
   const html = generarHTMLFormatoCICTAT(usuario, espacio, solicitud);
   const nombreArchivo = 'formato_solicitud_cictat.pdf';
-  const storagePath = `${usuario.id}/${solicitud.id}/${nombreArchivo}`;
+  const storagePath = construirRutaStorage(uid, sid, nombreArchivo);
 
   let localUri = '';
-  let publicUrl: string | null = null;
-  let bucketUsado = BUCKET_FORMATOS_PDF;
+  let bucketUsado: string = BUCKET_FORMATOS_PDF;
 
   if (Platform.OS === 'web') {
-    // En Web, creamos un blob del HTML para respaldo documental y previsualización
+    // En Web, creamos un blob del HTML para respaldo documental y previsualización local
     const blob = new Blob([html], { type: 'text/html' });
     localUri = typeof window !== 'undefined' ? URL.createObjectURL(blob) : '';
 
     try {
-      // Subir el respaldo HTML/PDF al storage
       let { error: uploadError } = await supabase.storage
         .from(BUCKET_FORMATOS_PDF)
         .upload(storagePath, blob, { contentType: 'text/html', upsert: true });
@@ -494,11 +496,6 @@ export async function generarYSubirPDFPrellenado(
           .from(BUCKET_FALLBACK)
           .upload(storagePath, blob, { contentType: 'text/html', upsert: true });
       }
-
-      const { data: urlData } = supabase.storage
-        .from(bucketUsado)
-        .getPublicUrl(storagePath);
-      publicUrl = urlData?.publicUrl ?? null;
     } catch (e) {
       console.warn('[PDFService Web] No se pudo subir el archivo de respaldo a Storage:', e);
     }
@@ -514,7 +511,7 @@ export async function generarYSubirPDFPrellenado(
       const response = await fetch(localUri);
       const pdfBlob = await response.blob();
 
-      // Subir a Supabase Storage en bucket formatos_pdf (con fallback a documentos-solicitud)
+      // Subir al bucket PRIVADO formatos_pdf (con fallback a documentos-solicitud si no existe)
       let { error: uploadError } = await supabase.storage
         .from(BUCKET_FORMATOS_PDF)
         .upload(storagePath, pdfBlob, {
@@ -535,34 +532,30 @@ export async function generarYSubirPDFPrellenado(
 
       if (uploadError) {
         console.warn('[PDFService] Advertencia al subir PDF a Storage:', uploadError.message);
-      } else {
-        const { data: urlData } = supabase.storage.from(bucketUsado).getPublicUrl(storagePath);
-        publicUrl = urlData?.publicUrl ?? null;
       }
     } catch (err) {
       console.warn('[PDFService] Error al convertir/subir PDF local a Supabase Storage:', err);
     }
   }
 
-  // Registrar fila en public.documentos_solicitud
+  // Registrar fila en public.documentos_solicitud (NUNCA guardar URL pública)
   try {
-    // Verificar si ya existe para evitar error de clave duplicada
     const { data: existente } = await supabase
       .from(TABLAS.documentosSolicitud)
       .select('id')
-      .eq('solicitud_id', solicitud.id)
+      .eq('solicitud_id', sid)
       .eq('tipo_documento', 'formato_pdf_prellenado')
       .maybeSingle();
 
     if (!existente) {
       const nuevoDoc: NuevoDocumentoSolicitud = {
-        solicitud_id: solicitud.id,
+        solicitud_id: sid,
         tipo_documento: 'formato_pdf_prellenado',
         nombre_archivo: nombreArchivo,
         storage_path: storagePath,
         storage_bucket: bucketUsado,
-        url_descarga: publicUrl || storagePath,
-        mime_type: 'application/pdf',
+        url_descarga: null,
+        mime_type: Platform.OS === 'web' ? 'text/html' : 'application/pdf',
       };
 
       await supabase.from(TABLAS.documentosSolicitud).insert(nuevoDoc);
@@ -571,7 +564,7 @@ export async function generarYSubirPDFPrellenado(
     console.warn('[PDFService] No se pudo insertar en documentos_solicitud:', dbErr);
   }
 
-  return { uri: localUri, publicUrl };
+  return { uri: localUri, publicUrl: null, storagePath, storageBucket: bucketUsado };
 }
 
 /**

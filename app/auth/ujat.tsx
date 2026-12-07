@@ -22,6 +22,7 @@ import {
 import {
   AuthConfirmacionBanner,
   AuthErrorBanner,
+  AuthRateLimitBanner,
   AuthScreenContainer,
 } from '@/presentation/components/auth/AuthLayout';
 import { BrushTitle } from '@/presentation/components/common/BrushTitle';
@@ -59,6 +60,9 @@ export default function UjatAuthScreen() {
     cargando,
     error,
     mensajeConfirmacion,
+    bloqueado,
+    tiempoRestanteTexto,
+    intentosFallidos,
     errorCampo,
     limpiarMensajes,
     autenticarComunidadUJAT,
@@ -97,6 +101,7 @@ export default function UjatAuthScreen() {
   };
 
   const enviar = async () => {
+    if (bloqueado || cargando) return;
     const correoFinal = resolverCorreoInstitucional(correoMostrado, matricula, rol);
     const res = await autenticarComunidadUJAT({
       rol,
@@ -195,6 +200,12 @@ export default function UjatAuthScreen() {
           </Text>
         </Pressable>
       </View>
+
+      <AuthRateLimitBanner
+        bloqueado={bloqueado}
+        tiempoRestante={tiempoRestanteTexto}
+        intentosFallidos={intentosFallidos}
+      />
 
       <AuthErrorBanner
         error={error}
@@ -345,19 +356,21 @@ export default function UjatAuthScreen() {
 
         <Button
           mode="contained"
-          icon={modo === 'primer_ingreso' ? 'account-check' : 'login'}
+          icon={bloqueado ? 'shield-lock-outline' : modo === 'primer_ingreso' ? 'account-check' : 'login'}
           onPress={() => void enviar()}
           loading={cargando}
-          disabled={cargando}
+          disabled={cargando || bloqueado}
           buttonColor={cictatColors.terracotta}
           textColor="#FFFFFF"
           style={[styles.cta, getTerracottaShadow({ border: 'structural', intensity: 1.25 })]}
           contentStyle={styles.ctaContent}
           labelStyle={styles.ctaLabel}
         >
-          {modo === 'primer_ingreso'
-            ? 'Activar Matrícula e Ingresar'
-            : 'Iniciar Sesión Institucional'}
+          {bloqueado
+            ? `Bloqueado (${tiempoRestanteTexto})`
+            : modo === 'primer_ingreso'
+              ? 'Activar Matrícula e Ingresar'
+              : 'Iniciar Sesión Institucional'}
         </Button>
       </View>
     </AuthScreenContainer>

@@ -28,6 +28,7 @@ import { BandejaSolicitudesView } from '@/presentation/components/admin/BandejaS
 import { CalendarioMaestroView } from '@/presentation/components/admin/CalendarioMaestroView';
 import { GestionEspaciosView } from '@/presentation/components/admin/GestionEspaciosView';
 import { ReportesEstadisticasView } from '@/presentation/components/admin/ReportesEstadisticasView';
+import { SeguridadLogsView } from '@/presentation/components/admin/SeguridadLogsView';
 import { BrushTitle } from '@/presentation/components/common/BrushTitle';
 import { ErrorPanel } from '@/presentation/components/common/ErrorPanel';
 import { EstadoVivoBadge } from '@/presentation/components/common/EstadoVivoBadge';
@@ -86,6 +87,13 @@ export default function PanelAdminScreen() {
       titulo: 'Reportes y Estadísticas',
       tituloCorto: 'Reportes',
       icono: 'chart-bar',
+    },
+    {
+      id: 'seguridad',
+      titulo: 'Seguridad y Logs',
+      tituloCorto: 'Seguridad',
+      icono: 'shield-search',
+      badge: ctrl.resumenSeguridad24h.critical,
     },
   ];
 
@@ -152,6 +160,17 @@ export default function PanelAdminScreen() {
             fechaInicioISO={ctrl.fechaInicioReporte}
             fechaFinISO={ctrl.fechaFinReporte}
             onActualizarRango={ctrl.actualizarRangoReporte}
+          />
+        );
+      case 'seguridad':
+        return (
+          <SeguridadLogsView
+            logs={ctrl.logsSeguridad}
+            resumen24h={ctrl.resumenSeguridad24h}
+            filtroSeveridad={ctrl.filtroSeveridadSeguridad}
+            onChangeFiltro={ctrl.setFiltroSeveridadSeguridad}
+            cargando={ctrl.cargandoLogsSeguridad}
+            onRefrescar={ctrl.refrescarLogsSeguridad}
           />
         );
     }

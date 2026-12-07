@@ -9,6 +9,7 @@ import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { Platform } from 'react-native';
 
+import { escapeHtml } from '@/application/security/sanitizer';
 import type { ReporteOcupacionDTO } from '@/domain/models';
 import { formatearFolioCorto } from '@/domain/usecases';
 
@@ -82,22 +83,26 @@ export function generarHTMLReporteEstadisticas(
         item.tipoEspacio === 'cubiculo_estudio'
           ? 'Cubículo Posgrado'
           : 'Sala CICTAT';
+      const anchoBarra = Math.min(
+        100,
+        Math.max(Number(item.porcentajeRelativo) || 0, item.totalSolicitudesEspacio > 0 ? 8 : 0),
+      );
       return `
       <tr>
         <td style="text-align: center; font-weight: bold; color: #1C8443;">#${idx + 1}</td>
         <td>
-          <strong>${item.codigoEspacio} · ${item.nombreEspacio}</strong>
-          <div style="font-size: 11px; color: #71717A;">${tipoEtiqueta} (Capacidad: ${item.capacidad} personas)</div>
+          <strong>${escapeHtml(item.codigoEspacio)} · ${escapeHtml(item.nombreEspacio)}</strong>
+          <div style="font-size: 11px; color: #71717A;">${escapeHtml(tipoEtiqueta)} (Capacidad: ${escapeHtml(item.capacidad)} personas)</div>
         </td>
-        <td style="text-align: center; font-weight: bold; color: #18181B;">${item.horasAprobadasOcupadas} hrs</td>
-        <td style="text-align: center;">${item.numeroReservasAprobadas}</td>
-        <td style="text-align: center;">${item.totalSolicitudesEspacio}</td>
+        <td style="text-align: center; font-weight: bold; color: #18181B;">${escapeHtml(item.horasAprobadasOcupadas)} hrs</td>
+        <td style="text-align: center;">${escapeHtml(item.numeroReservasAprobadas)}</td>
+        <td style="text-align: center;">${escapeHtml(item.totalSolicitudesEspacio)}</td>
         <td>
           <div style="display: flex; align-items: center; gap: 8px;">
             <div style="flex: 1; background: #E4E4E7; height: 8px; border-radius: 4px; overflow: hidden;">
-              <div style="width: ${Math.min(100, Math.max(item.porcentajeRelativo, item.totalSolicitudesEspacio > 0 ? 8 : 0))}%; background: ${item.tipoEspacio === 'cubiculo_estudio' ? '#41AD49' : '#1C8443'}; height: 100%; border-radius: 4px;"></div>
+              <div style="width: ${anchoBarra}%; background: ${item.tipoEspacio === 'cubiculo_estudio' ? '#41AD49' : '#1C8443'}; height: 100%; border-radius: 4px;"></div>
             </div>
-            <span style="font-size: 11px; font-weight: bold; color: #18181B; min-width: 35px; text-align: right;">${item.porcentajeRelativo}%</span>
+            <span style="font-size: 11px; font-weight: bold; color: #18181B; min-width: 35px; text-align: right;">${escapeHtml(item.porcentajeRelativo)}%</span>
           </div>
         </td>
       </tr>
@@ -108,15 +113,16 @@ export function generarHTMLReporteEstadisticas(
   // Filas de distribución por rol
   const filasDistribucion = reporte.distribucionPorRol
     .map((d) => {
+      const anchoBarra = Math.min(100, Math.max(Number(d.porcentaje) || 0, d.conteo > 0 ? 6 : 0));
       return `
       <tr>
-        <td><strong>${d.etiqueta}</strong></td>
-        <td style="text-align: center; font-weight: bold;">${d.conteo} solicitudes</td>
-        <td style="text-align: center; font-weight: bold; color: #1C8443;">${d.porcentaje}%</td>
+        <td><strong>${escapeHtml(d.etiqueta)}</strong></td>
+        <td style="text-align: center; font-weight: bold;">${escapeHtml(d.conteo)} solicitudes</td>
+        <td style="text-align: center; font-weight: bold; color: #1C8443;">${escapeHtml(d.porcentaje)}%</td>
         <td>
           <div style="display: flex; align-items: center; gap: 8px;">
             <div style="flex: 1; background: #E4E4E7; height: 8px; border-radius: 4px; overflow: hidden;">
-              <div style="width: ${Math.min(100, Math.max(d.porcentaje, d.conteo > 0 ? 6 : 0))}%; background: #1C8443; height: 100%; border-radius: 4px;"></div>
+              <div style="width: ${anchoBarra}%; background: #1C8443; height: 100%; border-radius: 4px;"></div>
             </div>
           </div>
         </td>
@@ -145,11 +151,11 @@ export function generarHTMLReporteEstadisticas(
 
             return `
         <tr>
-          <td style="font-weight: bold; font-family: monospace; font-size: 11px;">${formatearFolioCorto(b.solicitud_id)}</td>
-          <td style="font-size: 11px; color: #52525B;">${fechaB}</td>
-          <td><span class="badge-transicion">${transicion}</span></td>
+          <td style="font-weight: bold; font-family: monospace; font-size: 11px;">${escapeHtml(formatearFolioCorto(b.solicitud_id))}</td>
+          <td style="font-size: 11px; color: #52525B;">${escapeHtml(fechaB)}</td>
+          <td><span class="badge-transicion">${escapeHtml(transicion)}</span></td>
           <td>${tipoRechazo}</td>
-          <td style="font-size: 11px; color: #27272A;">${b.motivo_cambio || 'Sin motivo adicional'}</td>
+          <td style="font-size: 11px; color: #27272A;">${escapeHtml(b.motivo_cambio || 'Sin motivo adicional')}</td>
         </tr>
       `;
           })
@@ -486,7 +492,7 @@ export function generarHTMLReporteEstadisticas(
   <div class="barra-web no-print">
     <div>
       <strong>Informe Estadístico de Ocupación — CICTAT · UJAT</strong>
-      <div style="font-size: 11px; opacity: 0.85;">Periodo: ${periodoInicio} al ${periodoFin}</div>
+      <div style="font-size: 11px; opacity: 0.85;">Periodo: ${escapeHtml(periodoInicio)} al ${escapeHtml(periodoFin)}</div>
     </div>
     <div style="display: flex; gap: 8px;">
       <button class="barra-web-btn" onclick="window.print()">
@@ -520,41 +526,41 @@ export function generarHTMLReporteEstadisticas(
 
   <!-- Banda Informativa del Reporte -->
   <div class="meta-banda">
-    <div><strong>PERIODO EVALUADO:</strong> ${periodoInicio} al ${periodoFin}</div>
-    <div><strong>FECHA DE EMISIÓN:</strong> ${fechaGeneracion}, ${horaGeneracion} hrs</div>
-    <div><strong>RESPONSABLE:</strong> ${nombreEncargado || 'Encargado Administrativo CICTAT'}</div>
+    <div><strong>PERIODO EVALUADO:</strong> ${escapeHtml(periodoInicio)} al ${escapeHtml(periodoFin)}</div>
+    <div><strong>FECHA DE EMISIÓN:</strong> ${escapeHtml(fechaGeneracion)}, ${escapeHtml(horaGeneracion)} hrs</div>
+    <div><strong>RESPONSABLE:</strong> ${escapeHtml(nombreEncargado || 'Encargado Administrativo CICTAT')}</div>
   </div>
 
   <!-- 1. Tarjetas de KPIs Ejecutivos -->
   <div class="kpis-grid">
     <div class="kpi-card">
       <div class="kpi-titulo">Total Solicitudes</div>
-      <div class="kpi-valor">${kpis.totalSolicitudes}</div>
+      <div class="kpi-valor">${escapeHtml(kpis.totalSolicitudes)}</div>
       <div class="kpi-desc">Periodo analizado</div>
     </div>
     <div class="kpi-card destacado">
       <div class="kpi-titulo">Aprobadas</div>
-      <div class="kpi-valor">${kpis.aprobadas}</div>
-      <div class="kpi-desc">Tasa éxito: ${tasaAprobacion}%</div>
+      <div class="kpi-valor">${escapeHtml(kpis.aprobadas)}</div>
+      <div class="kpi-desc">Tasa éxito: ${escapeHtml(tasaAprobacion)}%</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-titulo">Pendientes</div>
-      <div class="kpi-valor">${kpis.pendientes}</div>
+      <div class="kpi-valor">${escapeHtml(kpis.pendientes)}</div>
       <div class="kpi-desc">Por dictaminar</div>
     </div>
     <div class="kpi-card alerta">
       <div class="kpi-titulo">Colisión Auto</div>
-      <div class="kpi-valor">${kpis.rechazadasPorColisionAutomatica}</div>
+      <div class="kpi-valor">${escapeHtml(kpis.rechazadasPorColisionAutomatica)}</div>
       <div class="kpi-desc">Descarte por traslape</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-titulo">Rechazo Manual</div>
-      <div class="kpi-valor">${kpis.rechazadasManual}</div>
+      <div class="kpi-valor">${escapeHtml(kpis.rechazadasManual)}</div>
       <div class="kpi-desc">Dictamen administrativo</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-titulo">Canceladas</div>
-      <div class="kpi-valor">${kpis.canceladas}</div>
+      <div class="kpi-valor">${escapeHtml(kpis.canceladas)}</div>
       <div class="kpi-desc">Liberadas por usuario</div>
     </div>
   </div>
@@ -563,7 +569,7 @@ export function generarHTMLReporteEstadisticas(
   <div class="seccion">
     <div class="seccion-header">
       <span>1. Métricas de Ocupación y Demanda por Espacio Físico</span>
-      <span style="font-size: 10px; font-weight: 500;">Total Aprobadas: ${totalHorasAprobadas} hrs / ${totalReservasAprobadas} eventos</span>
+      <span style="font-size: 10px; font-weight: 500;">Total Aprobadas: ${escapeHtml(totalHorasAprobadas)} hrs / ${escapeHtml(totalReservasAprobadas)} eventos</span>
     </div>
     <table>
       <thead>
@@ -628,7 +634,7 @@ export function generarHTMLReporteEstadisticas(
   <div class="seccion-firmas">
     <div class="bloque-firma">
       <div class="linea-firma"></div>
-      <strong>${nombreEncargado || 'Lic. Encargado de Gestión y Logística'}</strong><br />
+      <strong>${escapeHtml(nombreEncargado || 'Lic. Encargado de Gestión y Logística')}</strong><br />
       <span class="firma-cargo">Encargado de Espacios y Laboratorios CICTAT</span>
     </div>
     <div class="bloque-firma">

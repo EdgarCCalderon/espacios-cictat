@@ -12,6 +12,7 @@ import { Button, HelperText, SegmentedButtons, Text, TextInput } from 'react-nat
 import {
   AuthConfirmacionBanner,
   AuthErrorBanner,
+  AuthRateLimitBanner,
   AuthScreenContainer,
 } from '@/presentation/components/auth/AuthLayout';
 import { BrushTitle } from '@/presentation/components/common/BrushTitle';
@@ -43,6 +44,9 @@ export default function ExternoAuthScreen() {
     cargando,
     error,
     mensajeConfirmacion,
+    bloqueado,
+    tiempoRestanteTexto,
+    intentosFallidos,
     errorCampo,
     limpiarMensajes,
     iniciarSesionExterno,
@@ -63,6 +67,7 @@ export default function ExternoAuthScreen() {
   };
 
   const enviar = async () => {
+    if (bloqueado || cargando) return;
     if (tab === 'login') {
       const res = await iniciarSesionExterno({ correo, password });
       if (!res.ok && res.error.codigo === 'perfil_incompleto') {
@@ -122,6 +127,12 @@ export default function ExternoAuthScreen() {
             icon: 'account-plus-outline',
           },
         ]}
+      />
+
+      <AuthRateLimitBanner
+        bloqueado={bloqueado}
+        tiempoRestante={tiempoRestanteTexto}
+        intentosFallidos={intentosFallidos}
       />
 
       <AuthErrorBanner
@@ -270,17 +281,21 @@ export default function ExternoAuthScreen() {
 
         <Button
           mode="contained"
-          icon={tab === 'registro' ? 'account-check-outline' : 'login'}
+          icon={bloqueado ? 'shield-lock-outline' : tab === 'registro' ? 'account-check-outline' : 'login'}
           onPress={() => void enviar()}
           loading={cargando}
-          disabled={cargando}
+          disabled={cargando || bloqueado}
           buttonColor={cictatColors.terracotta}
           textColor="#FFFFFF"
           style={[styles.cta, getTerracottaShadow({ border: 'structural', intensity: 1.25 })]}
           contentStyle={styles.ctaContent}
           labelStyle={styles.ctaLabel}
         >
-          {tab === 'registro' ? 'Crear Cuenta e Ingresar' : 'Iniciar Sesión'}
+          {bloqueado
+            ? `Bloqueado (${tiempoRestanteTexto})`
+            : tab === 'registro'
+              ? 'Crear Cuenta e Ingresar'
+              : 'Iniciar Sesión'}
         </Button>
       </View>
     </AuthScreenContainer>

@@ -1,6 +1,6 @@
 /**
  * Hook de presentación — Estado reactivo y suscripción Realtime para el Panel
- * de Administración (Fase 6).
+ * de Administración (Fase 6 + Parche de Seguridad V1).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -10,10 +10,13 @@ import type {
   EstadoSolicitud,
   ISODate,
   ReporteOcupacionDTO,
+  ResumenSeguridad24h,
+  SecurityAuditLogItem,
+  SeveridadSeguridad,
   SolicitudAdminItem,
   UUID,
 } from '@/domain/models';
-import type { EstadoEnVivo } from '@/domain/repositories';
+import type { EstadoEnVivo, ReferenciaDocumentoStorage } from '@/domain/repositories';
 import { aFechaISOLocal, sumarDias } from '@/domain/usecases/calendario';
 import {
   errorInfoDesde,
@@ -24,8 +27,9 @@ import { useAuth } from '../context/AuthContext';
 import { useDebouncedCallback } from '../hooks/useDebouncedCallback';
 import { panelAdminController } from './PanelAdminController';
 
-export type VistaPanelAdmin = 'bandeja' | 'calendario' | 'espacios' | 'reportes';
+export type VistaPanelAdmin = 'bandeja' | 'calendario' | 'espacios' | 'reportes' | 'seguridad';
 export type FiltroEstadoBandeja = EstadoSolicitud | 'todas';
+export type FiltroSeveridadSeguridad = SeveridadSeguridad | 'todas';
 
 export interface ConteosBandejaAdmin {
   todas: number;
@@ -36,6 +40,13 @@ export interface ConteosBandejaAdmin {
   colisionesPendientes: number;
 }
 
+const RESUMEN_SEGURIDAD_VACIO: ResumenSeguridad24h = {
+  critical: 0,
+  warning: 0,
+  info: 0,
+  total: 0,
+};
+
 export const usePanelAdminController = () => {
   const { user } = useAuth();
   const adminId = user?.id ?? '';
@@ -43,11 +54,17 @@ export const usePanelAdminController = () => {
   const hoyISO = useMemo(() => aFechaISOLocal(new Date()), []);
   const [vistaActiva, setVistaActiva] = useState<VistaPanelAdmin>('bandeja');
   const [filtroEstado, setFiltroEstado] = useState<FiltroEstadoBandeja>('pendiente');
+  const [filtroSeveridadSeguridad, setFiltroSeveridadSeguridad] =
+    useState<FiltroSeveridadSeguridad>('todas');
 
   // Datos principales
   const [solicitudes, setSolicitudes] = useState<SolicitudAdminItem[]>([]);
   const [espacios, setEspacios] = useState<Espacio[]>([]);
   const [reporte, setReporte] = useState<ReporteOcupacionDTO | null>(null);
+  const [logsSeguridad, setLogsSeguridad] = useState<SecurityAuditLogItem[]>([]);
+  const [resumenSeguridad24h, setResumenSeguridad24h] =
+    useState<ResumenSeguridad24h>(RESUMEN_SEGURIDAD_VACIO);
+  const [cargandoLogsSeguridad, setCargandoLogsSeguridad] = useState(false);
 
   // Rango de fechas del reporte (por defecto: hace 15 días hasta hoy + 15 días para cubrir demos futuras)
   const [fechaInicioReporte, setFechaInicioReporte] = useState<ISODate>(() =>
@@ -75,6 +92,31 @@ export const usePanelAdminController = () => {
   const [detalleVivo, setDetalleVivo] = useState<string | undefined>(undefined);
 
   const reqRef = useRef(0);
+  const logsReqRef = useRef(0);
+
+  const cargarLogsSeguridad = useCallback(
+    async (filtroOverride?: FiltroSeveridadSeguridad, mostrarCarga = true) => {
+      const reqId = ++logsReqRef.current;
+      const filtro = filtroOverride ?? filtroSeveridadSeguridad;
+      const severidad = filtro === 'todas' ? undefined : filtro;
+
+      if (mostrarCarga) setCargandoLogsSeguridad(true);
+      try {
+        const res = await panelAdminController.listarLogsSeguridad(severidad);
+        if (reqId !== logsReqRef.current) return;
+        setLogsSeguridad(res.logs);
+        setResumenSeguridad24h(res.resumen24h);
+      } catch (e) {
+        if (reqId !== logsReqRef.current) return;
+        setError(errorInfoDesde('Seguridad y Logs', e));
+      } finally {
+        if (reqId === logsReqRef.current) {
+          setCargandoLogsSeguridad(false);
+        }
+      }
+    },
+    [filtroSeveridadSeguridad],
+  );
 
   const cargarTodo = useCallback(
     async (modo: 'inicial' | 'refresco' | 'silencioso' = 'silencioso') => {
@@ -95,6 +137,22 @@ export const usePanelAdminController = () => {
         setEspacios(listaEspacios);
         setReporte(dtoReporte);
         setError(null);
+
+        // Actualizar logs y contadores 24h en paralelo sin bloquear el panel principal
+        panelAdminController
+          .listarLogsSeguridad(
+            filtroSeveridadSeguridad === 'todas' ? undefined : filtroSeveridadSeguridad,
+          )
+          .then((resSeg) => {
+            if (reqId !== reqRef.current) return;
+            setLogsSeguridad(resSeg.logs);
+            setResumenSeguridad24h(resSeg.resumen24h);
+          })
+          .catch((segErr) => {
+            if (__DEV__) {
+              console.warn('[PanelAdmin] No se pudieron consultar logs de seguridad:', segErr);
+            }
+          });
       } catch (e) {
         if (reqId !== reqRef.current) return;
         setError(errorInfoDesde('Panel de Administración', e));
@@ -105,12 +163,21 @@ export const usePanelAdminController = () => {
         }
       }
     },
-    [fechaFinReporte, fechaInicioReporte],
+    [fechaFinReporte, fechaInicioReporte, filtroSeveridadSeguridad],
   );
 
   useEffect(() => {
     void cargarTodo('inicial');
   }, [cargarTodo]);
+
+  // Refrescar logs al cambiar de filtro o entrar a la pestaña de Seguridad
+  const cambiarFiltroSeveridadSeguridad = useCallback(
+    (nuevoFiltro: FiltroSeveridadSeguridad) => {
+      setFiltroSeveridadSeguridad(nuevoFiltro);
+      void cargarLogsSeguridad(nuevoFiltro, true);
+    },
+    [cargarLogsSeguridad],
+  );
 
   // Suscripción en tiempo real a `solicitudes_reservas` y `espacios`
   const recargarDebounced = useDebouncedCallback(() => {
@@ -288,7 +355,7 @@ export const usePanelAdminController = () => {
   );
 
   const obtenerUrlDocumento = useCallback(
-    (storagePath: string) => panelAdminController.obtenerUrlDocumento(storagePath),
+    (documento: ReferenciaDocumentoStorage) => panelAdminController.obtenerUrlDocumento(documento),
     [],
   );
 
@@ -307,6 +374,12 @@ export const usePanelAdminController = () => {
     actualizarRangoReporte,
     fechaCalendarioMaestro,
     setFechaCalendarioMaestro,
+    logsSeguridad,
+    resumenSeguridad24h,
+    filtroSeveridadSeguridad,
+    setFiltroSeveridadSeguridad: cambiarFiltroSeveridadSeguridad,
+    cargandoLogsSeguridad,
+    refrescarLogsSeguridad: () => cargarLogsSeguridad(undefined, true),
     cargando,
     refrescando,
     procesandoId,

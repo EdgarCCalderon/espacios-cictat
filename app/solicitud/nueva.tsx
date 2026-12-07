@@ -24,6 +24,13 @@ import {
 import { Button, HelperText, Snackbar, Text, TextInput } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { TAMANO_MAXIMO_ARCHIVO_BYTES } from '@/application/security/fileSecurity';
+import {
+  esFechaISOValida,
+  esHoraValida,
+  normalizarUUID,
+  sanitizeInput,
+} from '@/application/security/sanitizer';
 import type { Espacio } from '@/domain/models';
 import { ETIQUETA_ROL } from '@/domain/models';
 import { formatearFechaLarga, sumarDias } from '@/domain/usecases/calendario';
@@ -63,14 +70,24 @@ export default function NuevaSolicitudScreen() {
     horaFin?: string;
   }>();
 
-  const paramEspacioId = normalizarParametro(rawParams.espacioId);
-  const paramFecha = normalizarParametro(rawParams.fecha);
-  const paramHoraInicio = normalizarParametro(rawParams.horaInicio);
-  const paramHoraFin = normalizarParametro(rawParams.horaFin);
+  const rawEspacioId = normalizarParametro(rawParams.espacioId);
+  const paramEspacioId = normalizarUUID(rawEspacioId);
+  const rawFecha = normalizarParametro(rawParams.fecha);
+  const paramFecha = esFechaISOValida(rawFecha) ? rawFecha : undefined;
+  const rawHoraInicio = normalizarParametro(rawParams.horaInicio);
+  const paramHoraInicio =
+    esHoraValida(rawHoraInicio) && HORAS_DISPONIBLES.includes(rawHoraInicio.slice(0, 5))
+      ? rawHoraInicio.slice(0, 5)
+      : undefined;
+  const rawHoraFin = normalizarParametro(rawParams.horaFin);
+  const paramHoraFin =
+    esHoraValida(rawHoraFin) && HORAS_DISPONIBLES.includes(rawHoraFin.slice(0, 5))
+      ? rawHoraFin.slice(0, 5)
+      : undefined;
 
   // Espacio seleccionado
   const [espacios, setEspacios] = useState<Espacio[]>([]);
-  const [espacioId, setEspacioId] = useState<string>(paramEspacioId || '');
+  const [espacioId, setEspacioId] = useState<string>(paramEspacioId ?? '');
   const [cargandoEspacio, setCargandoEspacio] = useState(true);
 
   // Campos del formulario
@@ -167,9 +184,9 @@ export default function NuevaSolicitudScreen() {
 
       if (!res.canceled && res.assets && res.assets.length > 0) {
         const elegido = res.assets[0];
-        // Verificar tamaño máximo: 10MB
-        if (elegido.size && elegido.size > 10 * 1024 * 1024) {
-          setSnackError('El archivo excede el tamaño máximo permitido de 10 MB.');
+        // Verificar tamaño máximo: 5 MB (Parche de Seguridad V1)
+        if (elegido.size && elegido.size > TAMANO_MAXIMO_ARCHIVO_BYTES) {
+          setSnackError('El archivo excede el tamaño máximo permitido de 5 MB.');
           return;
         }
         setArchivo(elegido);
@@ -190,7 +207,8 @@ export default function NuevaSolicitudScreen() {
       setSnackError('Selecciona un espacio válido.');
       return;
     }
-    if (!temaEvento.trim()) {
+    const temaSanitizado = sanitizeInput(temaEvento, 500);
+    if (!temaSanitizado) {
       setSnackError('Por favor describe el tema o motivo del evento.');
       return;
     }
@@ -212,7 +230,7 @@ export default function NuevaSolicitudScreen() {
         validacion?.horaFinLimpieza ||
         `${String(Number(horaFin.split(':')[0]) + 1).padStart(2, '0')}:${horaFin.split(':')[1]}`;
 
-      setMensajeEstado('Subiendo credencial oficial a Supabase Storage...');
+      setMensajeEstado('Validando y subiendo credencial oficial de forma segura...');
       const resultado = await solicitudUsuarioController.crearSolicitudCompleta({
         espacio: espacioSeleccionado,
         perfil,
@@ -220,7 +238,7 @@ export default function NuevaSolicitudScreen() {
         horaInicio,
         horaFin,
         horaFinLimpieza,
-        temaEvento: temaEvento.trim(),
+        temaEvento: temaSanitizado,
         archivoIdentificacion: archivo,
       });
 

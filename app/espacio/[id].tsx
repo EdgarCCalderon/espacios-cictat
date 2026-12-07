@@ -13,6 +13,7 @@ import { Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { ActivityIndicator, Button, IconButton, Snackbar, Text } from 'react-native-paper';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { esFechaISOValida, normalizarUUID } from '@/application/security/sanitizer';
 import { obtenerImagenesEspacio } from '@/domain/models';
 import { formatearFechaLarga, puedeAccederAEspacio } from '@/domain/usecases';
 import { BadgeEstadoEspacio, BadgeExclusivo } from '@/presentation/components/catalogo/Badges';
@@ -69,12 +70,13 @@ const Aviso: React.FC<{ icono: IconName; texto: string; tono?: 'info' | 'alerta'
 
 export default function EspacioDetalleScreen() {
   const { id, fecha: fechaParam } = useLocalSearchParams<{ id: string; fecha?: string }>();
+  const espacioIdValido = normalizarUUID(id);
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { user, perfil, isLoading: authCargando } = useAuth();
   const rol = perfil?.rol ?? null;
 
-  const c = useEspacioCalendarioController(id);
+  const c = useEspacioCalendarioController(espacioIdValido ?? undefined);
   const { espacio, setFechaISO } = c;
 
   const [dlgLogin, setDlgLogin] = useState(false);
@@ -82,7 +84,7 @@ export default function EspacioDetalleScreen() {
   const [snack, setSnack] = useState<string | null>(null);
 
   React.useEffect(() => {
-    if (fechaParam && /^\d{4}-\d{2}-\d{2}$/.test(fechaParam)) {
+    if (esFechaISOValida(fechaParam)) {
       setFechaISO(fechaParam);
     }
   }, [fechaParam, setFechaISO]);
@@ -94,34 +96,33 @@ export default function EspacioDetalleScreen() {
 
   const irALoginAlumnoPosgrado = useCallback(() => {
     setDlgLogin(false);
-    const destinoId = espacio?.id ?? id;
+    const destinoId = espacio?.id ?? espacioIdValido ?? undefined;
     router.push({
       pathname: '/auth/ujat',
       params: destinoId
         ? { rol: 'estudiante_posgrado', espacioId: destinoId }
         : { rol: 'estudiante_posgrado' },
     });
-  }, [espacio?.id, id, router]);
+  }, [espacio?.id, espacioIdValido, router]);
 
   const irASelector = useCallback(() => {
     setDlgLogin(false);
-    const destinoId = espacio?.id ?? id;
+    const destinoId = espacio?.id ?? espacioIdValido ?? undefined;
     router.push({
       pathname: '/auth/selector',
       params: destinoId
         ? { espacioId: destinoId, fecha: c.fechaISO }
         : { fecha: c.fechaISO },
     });
-  }, [c.fechaISO, espacio?.id, id, router]);
+  }, [c.fechaISO, espacio?.id, espacioIdValido, router]);
 
   const onSolicitar = useCallback(() => {
-    const destinoId = espacio?.id ?? id;
+    const destinoId = espacio?.id ?? espacioIdValido ?? undefined;
+    if (!destinoId) return;
     if (!user) {
       router.push({
         pathname: '/auth/selector',
-        params: destinoId
-          ? { espacioId: destinoId, fecha: c.fechaISO }
-          : { fecha: c.fechaISO },
+        params: { espacioId: destinoId, fecha: c.fechaISO },
       });
       return;
     }
@@ -143,7 +144,7 @@ export default function EspacioDetalleScreen() {
           : {}),
       },
     });
-  }, [c.fechaISO, c.hayBloquesReservables, c.resumenSeleccion, espacio?.id, id, router, user]);
+  }, [c.fechaISO, c.hayBloquesReservables, c.resumenSeleccion, espacio?.id, espacioIdValido, router, user]);
 
   // ── Barra superior ──────────────────────────────────────────────────────────
   const topBar = (
@@ -181,6 +182,19 @@ export default function EspacioDetalleScreen() {
 
   // ── Estados de carga / error / no encontrado / acceso ───────────────────────
   const cuerpoEstado = (() => {
+    if (!espacioIdValido) {
+      return (
+        <View style={styles.centro}>
+          <MaterialCommunityIcons name="shield-alert-outline" size={48} color={cictatColors.warning} />
+          <Text variant="titleMedium" style={styles.tituloCentro}>
+            Identificador de espacio inválido
+          </Text>
+          <Button mode="contained" onPress={volver} labelStyle={styles.bold}>
+            Volver al catálogo
+          </Button>
+        </View>
+      );
+    }
     if ((c.cargandoEspacio && !espacio) || (espacio?.exclusivo_alumnos_posgrado && authCargando)) {
       return (
         <View style={styles.centro}>

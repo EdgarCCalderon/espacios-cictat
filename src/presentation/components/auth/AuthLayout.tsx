@@ -160,6 +160,44 @@ export const AuthErrorBanner: React.FC<AuthErrorBannerProps> = ({
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Banner de bloqueo temporal (anti fuerza bruta)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface AuthRateLimitBannerProps {
+  bloqueado: boolean;
+  tiempoRestante: string;
+  intentosFallidos: number;
+}
+
+export const AuthRateLimitBanner: React.FC<AuthRateLimitBannerProps> = ({
+  bloqueado,
+  tiempoRestante,
+  intentosFallidos,
+}) => {
+  if (!bloqueado) return null;
+
+  return (
+    <View
+      style={[styles.rateLimitBanner, getTerracottaShadow({ border: 'structural', intensity: 0.7 })]}
+      accessibilityRole="alert"
+    >
+      <View style={styles.errorHeader}>
+        <MaterialCommunityIcons name="shield-lock-outline" size={22} color={cictatColors.warning} />
+        <View style={styles.rateLimitTextos}>
+          <Text variant="titleSmall" style={styles.rateLimitTitulo}>
+            Acceso bloqueado temporalmente
+          </Text>
+          <Text variant="bodySmall" style={styles.rateLimitMensaje}>
+            Se detectaron {intentosFallidos} intentos fallidos consecutivos. Por seguridad, podrás
+            intentar de nuevo en <Text style={styles.bold}>{tiempoRestante}</Text>.
+          </Text>
+        </View>
+      </View>
+    </View>
+  );
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Banner de confirmación de correo pendiente
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -256,6 +294,17 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     gap: spacing.sm,
   },
+  rateLimitBanner: {
+    backgroundColor: cictatColors.warningSoft,
+    borderColor: cictatColors.warning,
+    borderWidth: 1.5,
+    borderRadius: radius.md,
+    padding: spacing.md,
+    gap: spacing.xs,
+  },
+  rateLimitTextos: { flex: 1, gap: 2 },
+  rateLimitTitulo: { color: cictatColors.carbon, fontWeight: '800' },
+  rateLimitMensaje: { color: '#78350F', lineHeight: 18 },
   errorHeader: {
     flexDirection: 'row',
     alignItems: 'flex-start',

@@ -19,6 +19,7 @@ import {
   TextInput,
 } from 'react-native-paper';
 
+import { sanitizeInputONull, sanitizarUrlImagen } from '@/application/security/sanitizer';
 import { obtenerImagenesEspacio, type Espacio, type UUID } from '@/domain/models';
 import { BadgeEstadoEspacio, BadgeExclusivo } from '../catalogo/Badges';
 import {
@@ -65,9 +66,10 @@ export const GestionEspaciosView: React.FC<GestionEspaciosViewProps> = ({
         copyToCacheDirectory: true,
       });
       if (!res.canceled && res.assets && res.assets.length > 0) {
-        const uri = res.assets[0].uri;
+        const uriSegura = sanitizarUrlImagen(res.assets[0].uri);
+        if (!uriSegura) return;
         const copia = [...imagenes];
-        copia[idx] = uri;
+        copia[idx] = uriSegura;
         setImagenes(copia);
       }
     } catch (err) {
@@ -83,12 +85,14 @@ export const GestionEspaciosView: React.FC<GestionEspaciosViewProps> = ({
       return;
     }
 
-    const imgsLimpias = imagenes.map((s) => s.trim()).filter(Boolean);
+    const imgsLimpias = imagenes
+      .map((s) => sanitizarUrlImagen(s))
+      .filter((s): s is string => Boolean(s));
 
     const ok = await onActualizarEspacio(editando.id, {
       capacidad: cap,
-      equipamiento_incluido: equipamientoTxt.trim() || null,
-      reglamento: reglamentoTxt.trim() || null,
+      equipamiento_incluido: sanitizeInputONull(equipamientoTxt, 1000),
+      reglamento: sanitizeInputONull(reglamentoTxt, 1000),
       imagen_url: imgsLimpias.length > 0 ? imgsLimpias.join('||') : null,
       imagenes: imgsLimpias,
     });

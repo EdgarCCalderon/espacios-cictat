@@ -34,6 +34,7 @@ import {
   formatearFolioCorto,
   formatearHoraLimpieza,
 } from '@/domain/usecases';
+import { sanitizeInput } from '@/application/security/sanitizer';
 import { generadorFormatoPDFService } from '@/application/services/GeneradorFormatoPDFService';
 import type {
   ConteosBandejaAdmin,
@@ -57,7 +58,7 @@ export interface BandejaSolicitudesViewProps {
     nuevoEstado: EstadoDictamen,
     motivo?: string,
   ) => Promise<boolean>;
-  onObtenerUrlDocumento: (storagePath: string) => Promise<string | null>;
+  onObtenerUrlDocumento: (documento: DocumentoSolicitud) => Promise<string | null>;
 }
 
 const ETIQUETA_TIPO_DOC: Record<TipoDocumento, string> = {
@@ -105,12 +106,13 @@ export const BandejaSolicitudesView: React.FC<BandejaSolicitudesViewProps> = ({
 
   const confirmarRechazoOCancelacion = async () => {
     if (!modalDictamen) return;
-    if (motivoTexto.trim().length < 5) {
+    const motivoSanitizado = sanitizeInput(motivoTexto, 500);
+    if (motivoSanitizado.length < 5) {
       setErrorMotivo('Escribe un motivo claro (mínimo 5 caracteres).');
       return;
     }
     const { solicitud, accion } = modalDictamen;
-    const ok = await onDictaminar(solicitud.id, accion, motivoTexto.trim());
+    const ok = await onDictaminar(solicitud.id, accion, motivoSanitizado);
     if (ok) {
       setModalDictamen(null);
       setMotivoTexto('');
@@ -121,7 +123,61 @@ export const BandejaSolicitudesView: React.FC<BandejaSolicitudesViewProps> = ({
     doc: DocumentoSolicitud,
     solicitud: SolicitudAdminItem,
   ) => {
-    // 1. Si es el formato PDF oficial pre-llenado, se regenera en vivo para visualizarlo o imprimirlo
+    // Siempre generar una Signed URL temporal (300 s) al clic; nunca abrir URLs públicas fijas.
+    let signedUrl: string | null = null;
+    if (doc.storage_path && !doc.storage_path.startsWith('demo/')) {
+      signedUrl = await onObtenerUrlDocumento(doc);
+    }
+
+    if (signedUrl) {
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        try {
+          const res = await fetch(signedUrl);
+          if (res.ok) {
+            const contentType = (res.headers.get('content-type') || '').toLowerCase();
+            if (contentType.includes('text/html')) {
+              const html = await res.text();
+              const ventana = window.open('', '_blank');
+              if (ventana) {
+                ventana.document.open();
+                ventana.document.write(html);
+                ventana.document.close();
+                ventana.focus();
+                return;
+              }
+            } else {
+              const buffer = await res.arrayBuffer();
+              const nombreLower = (doc.nombre_archivo || '').toLowerCase();
+              let tipoMime = contentType.split(';')[0].trim() || 'application/pdf';
+              if (!tipoMime || tipoMime === 'application/octet-stream') {
+                if (nombreLower.endsWith('.png')) tipoMime = 'image/png';
+                else if (nombreLower.endsWith('.jpg') || nombreLower.endsWith('.jpeg')) tipoMime = 'image/jpeg';
+                else tipoMime = 'application/pdf';
+              }
+              const cleanBlob = new Blob([buffer], { type: tipoMime });
+              const blobUrl = URL.createObjectURL(cleanBlob);
+              window.open(blobUrl, '_blank');
+              return;
+            }
+          }
+        } catch (fetchErr) {
+          console.warn('Error al abrir documento con Signed URL:', fetchErr);
+        }
+
+        window.open(signedUrl, '_blank');
+        return;
+      }
+
+      // En Móvil (iOS / Android)
+      try {
+        await Linking.openURL(signedUrl);
+        return;
+      } catch {
+        // Fallback a regeneración o modal
+      }
+    }
+
+    // Respaldo para formato PDF pre-llenado cuando el archivo aún no existe en Storage (ej. demo)
     if (doc.tipo_documento === 'formato_pdf_prellenado' && solicitud.espacio && solicitud.usuario) {
       try {
         await generadorFormatoPDFService.regenerarYDescargarPDF(
@@ -132,52 +188,6 @@ export const BandejaSolicitudesView: React.FC<BandejaSolicitudesViewProps> = ({
         return;
       } catch (err) {
         console.warn('No se pudo regenerar el formato PDF:', err);
-      }
-    }
-
-    // 2. Si es la Identificación (Credencial / INE) o documento adjunto:
-    let urlFinal: string | null = null;
-    if (doc.url_descarga && /^https?:\/\//i.test(doc.url_descarga)) {
-      urlFinal = doc.url_descarga;
-    } else if (doc.storage_path && !doc.storage_path.startsWith('demo/')) {
-      urlFinal = await onObtenerUrlDocumento(doc.storage_path);
-    }
-
-    if (urlFinal) {
-      // En Web: obtenemos el binario con fetch y forzamos el MIME Type correcto
-      // para evitar que el navegador lo muestre como texto plano (%PDF-1.3...)
-      if (Platform.OS === 'web' && typeof window !== 'undefined') {
-        try {
-          const res = await fetch(urlFinal);
-          if (res.ok) {
-            const buffer = await res.arrayBuffer();
-            const nombreLower = (doc.nombre_archivo || '').toLowerCase();
-            let tipoMime = 'application/pdf';
-            if (nombreLower.endsWith('.png')) {
-              tipoMime = 'image/png';
-            } else if (nombreLower.endsWith('.jpg') || nombreLower.endsWith('.jpeg')) {
-              tipoMime = 'image/jpeg';
-            }
-
-            const cleanBlob = new Blob([buffer], { type: tipoMime });
-            const blobUrl = URL.createObjectURL(cleanBlob);
-            window.open(blobUrl, '_blank');
-            return;
-          }
-        } catch (fetchErr) {
-          console.warn('Error al abrir documento con MIME limpio:', fetchErr);
-        }
-
-        window.open(urlFinal, '_blank');
-        return;
-      }
-
-      // En Móvil (iOS / Android)
-      try {
-        await Linking.openURL(urlFinal);
-        return;
-      } catch {
-        // Fallback a modal
       }
     }
 

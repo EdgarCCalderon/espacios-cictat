@@ -24,9 +24,12 @@ import {
 import { Button, Dialog, Portal, Snackbar, Text, TextInput } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { sanitizeInput } from '@/application/security/sanitizer';
 import { generadorFormatoPDFService } from '@/application/services/GeneradorFormatoPDFService';
 import type { EstadoSolicitud } from '@/domain/models';
 import { formatearFechaLarga } from '@/domain/usecases/calendario';
+import { repositorios } from '@/infrastructure/repositories';
+import { SIGNED_URL_TTL_SEGUNDOS } from '@/infrastructure/supabase/tables';
 import { BrushTitle } from '@/presentation/components/common/BrushTitle';
 import { useAuth } from '@/presentation/context/AuthContext';
 import {
@@ -147,16 +150,22 @@ export default function MisSolicitudesScreen() {
 
       setDescargandoId(sol.id);
       try {
-        // Buscar si ya existe el documento adjunto registrado
+        // Buscar si existe el formato en bucket privado y generar Signed URL temporal (300 s) al clic
         const docPDF = sol.documentos.find((d) => d.tipo_documento === 'formato_pdf_prellenado');
 
-        if (docPDF?.storage_path) {
-          // Intentar abrir con ruta o regenerar
-          await generadorFormatoPDFService.regenerarYDescargarPDF(perfil, sol.espacio, sol);
-        } else {
-          // Regenerar directamente
-          await generadorFormatoPDFService.regenerarYDescargarPDF(perfil, sol.espacio, sol);
+        if (docPDF?.storage_path && !docPDF.storage_path.startsWith('demo/')) {
+          const signedUrl = await repositorios.documentos.obtenerUrlFirmada(
+            docPDF,
+            SIGNED_URL_TTL_SEGUNDOS,
+          );
+          if (signedUrl) {
+            await generadorFormatoPDFService.descargarOCompartirPDF(signedUrl);
+            return;
+          }
         }
+
+        // Respaldo seguro: regenerar formato con datos escapados en cliente
+        await generadorFormatoPDFService.regenerarYDescargarPDF(perfil, sol.espacio, sol);
       } catch (err) {
         console.error('[MisSolicitudes] Error al descargar PDF:', err);
         setSnack('Ocurrió un error al preparar el documento PDF.');
@@ -173,10 +182,12 @@ export default function MisSolicitudesScreen() {
     setCancelando(true);
 
     try {
+      const motivoLimpio =
+        sanitizeInput(motivoCancelacion, 500) || 'Cancelada voluntariamente por el solicitante.';
       const res = await solicitudUsuarioController.cancelarSolicitudPropia(
         solicitudACancelar.id,
         user.id,
-        motivoCancelacion.trim() || 'Cancelada voluntariamente por el solicitante.',
+        motivoLimpio,
       );
 
       if (res.ok) {

@@ -1,19 +1,18 @@
 /**
  * A-04: Login Administrativo CICTAT (/auth/admin).
  *
- * Formulario exclusivo para el Encargado / Administrador del CICTAT. Incluye
- * el conmutador "Activar cuenta de Administrador inicial" (Modo Setup) para
- * registrar al encargado inicial en `perfiles_usuarios` con `rol = 'administrador'`.
+ * Acceso exclusivo para cuentas previamente autorizadas con `rol = 'administrador'`
+ * en `perfiles_usuarios`. No permite autorregistro ni creación de cuentas admin.
  */
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useLocalSearchParams } from 'expo-router';
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
-import { Button, HelperText, Switch, Text, TextInput } from 'react-native-paper';
+import { StyleSheet, View } from 'react-native';
+import { Button, HelperText, Text, TextInput } from 'react-native-paper';
 
 import {
-  AuthConfirmacionBanner,
   AuthErrorBanner,
+  AuthRateLimitBanner,
   AuthScreenContainer,
 } from '@/presentation/components/auth/AuthLayout';
 import { BrushTitle } from '@/presentation/components/common/BrushTitle';
@@ -42,7 +41,9 @@ export default function AdminAuthScreen() {
   const {
     cargando,
     error,
-    mensajeConfirmacion,
+    bloqueado,
+    tiempoRestanteTexto,
+    intentosFallidos,
     errorCampo,
     limpiarMensajes,
     autenticarAdmin,
@@ -50,30 +51,18 @@ export default function AdminAuthScreen() {
 
   const [correo, setCorreo] = useState('');
   const [password, setPassword] = useState('');
-  const [nombreCompleto, setNombreCompleto] = useState('');
-  const [crearCuentaInicial, setCrearCuentaInicial] = useState(false);
   const [mostrarPassword, setMostrarPassword] = useState(false);
 
-  const alternarSetup = (valor?: boolean) => {
-    setCrearCuentaInicial((prev) => (typeof valor === 'boolean' ? valor : !prev));
-    limpiarMensajes();
-  };
-
   const enviar = async () => {
-    const res = await autenticarAdmin({
+    if (bloqueado || cargando) return;
+    await autenticarAdmin({
       correo,
       password,
-      crearCuentaInicial,
-      nombreCompleto: crearCuentaInicial ? nombreCompleto : undefined,
     });
-    if (!res.ok && res.error.codigo === 'perfil_incompleto') {
-      setCrearCuentaInicial(true);
-    }
   };
 
   const errCorreo = errorCampo('correo');
   const errPassword = errorCampo('password');
-  const errNombre = errorCampo('nombreCompleto');
 
   return (
     <AuthScreenContainer etiquetaVolver="Perfiles">
@@ -87,81 +76,25 @@ export default function AdminAuthScreen() {
 
         <BrushTitle text="Gestión Administrativa" highlight="Administrativa" size="lg" />
         <Text variant="bodyMedium" style={styles.subtitulo}>
-          Acceso exclusivo para el encargado del CICTAT (aprobación de reservas, gestión de salas,
-          cubículos y bitácora operativa).
+          Acceso exclusivo para personal previamente autorizado del CICTAT (aprobación de reservas,
+          gestión de salas, cubículos y bitácora operativa).
         </Text>
       </View>
 
-      <AuthErrorBanner
-        error={error}
-        accionTexto={
-          !crearCuentaInicial &&
-          error &&
-          (error.codigo === 'credenciales_invalidas' || error.codigo === 'perfil_incompleto')
-            ? 'Activar «Modo Setup» para cuenta inicial'
-            : undefined
-        }
-        onAccion={() => alternarSetup(true)}
+      <AuthRateLimitBanner
+        bloqueado={bloqueado}
+        tiempoRestante={tiempoRestanteTexto}
+        intentosFallidos={intentosFallidos}
       />
 
-      <AuthConfirmacionBanner
-        mensaje={mensajeConfirmacion}
-        onIrALogin={() => alternarSetup(false)}
-      />
+      <AuthErrorBanner error={error} />
 
       <View style={[styles.formCard, getTerracottaShadow({ border: 'structural' })]}>
-        {/* Switch: Activar cuenta de Administrador inicial (Modo Setup) */}
-        <Pressable
-          onPress={() => alternarSetup()}
-          accessibilityRole="switch"
-          accessibilityState={{ checked: crearCuentaInicial }}
-          style={[styles.setupBox, crearCuentaInicial && styles.setupBoxActivo]}
-        >
-          <View style={styles.setupTextos}>
-            <Text variant="labelLarge" style={styles.setupTitulo}>
-              Activar cuenta de Administrador inicial
-            </Text>
-            <Text variant="bodySmall" style={styles.setupDescripcion}>
-              Registrar cuenta de Encargado (Modo Setup) en perfiles_usuarios.
-            </Text>
-          </View>
-          <Switch
-            value={crearCuentaInicial}
-            onValueChange={alternarSetup}
-            color={cictatColors.terracotta}
-          />
-        </Pressable>
-
-        {crearCuentaInicial ? (
-          <View style={styles.campoWrap}>
-            <TextInput
-              mode="outlined"
-              label="Nombre completo del Encargado *"
-              placeholder="Ej. Dr. Roberto Hernández Aguilar"
-              value={nombreCompleto}
-              onChangeText={(v) => {
-                setNombreCompleto(v);
-                if (error) limpiarMensajes();
-              }}
-              autoCapitalize="words"
-              error={!!errNombre}
-              disabled={cargando}
-              left={<TextInput.Icon icon="account-tie-outline" />}
-              style={styles.input}
-            />
-            {errNombre ? (
-              <HelperText type="error" visible padding="none">
-                {errNombre}
-              </HelperText>
-            ) : null}
-          </View>
-        ) : null}
-
         <View style={styles.campoWrap}>
           <TextInput
             mode="outlined"
             label="Correo del Encargado / Administrador *"
-            placeholder="encargado@ujat.mx o tu_correo@gmail.com"
+            placeholder="encargado@ujat.mx"
             value={correo}
             onChangeText={(v) => {
               setCorreo(v);
@@ -171,7 +104,7 @@ export default function AdminAuthScreen() {
             autoCapitalize="none"
             autoCorrect={false}
             error={!!errCorreo}
-            disabled={cargando}
+            disabled={cargando || bloqueado}
             left={<TextInput.Icon icon="email-lock-outline" />}
             style={styles.input}
           />
@@ -181,7 +114,7 @@ export default function AdminAuthScreen() {
             </HelperText>
           ) : (
             <HelperText type="info" visible padding="none">
-              Para pruebas puedes usar tu correo personal (Gmail, Outlook, etc.).
+              Sólo cuentas dadas de alta con rol de administrador pueden acceder.
             </HelperText>
           )}
         </View>
@@ -200,7 +133,7 @@ export default function AdminAuthScreen() {
             autoCapitalize="none"
             autoCorrect={false}
             error={!!errPassword}
-            disabled={cargando}
+            disabled={cargando || bloqueado}
             left={<TextInput.Icon icon="lock-outline" />}
             right={
               <TextInput.Icon
@@ -221,19 +154,17 @@ export default function AdminAuthScreen() {
 
         <Button
           mode="contained"
-          icon={crearCuentaInicial ? 'shield-plus' : 'shield-key'}
+          icon={bloqueado ? 'shield-lock-outline' : 'shield-key'}
           onPress={() => void enviar()}
           loading={cargando}
-          disabled={cargando}
+          disabled={cargando || bloqueado}
           buttonColor={cictatColors.terracotta}
           textColor="#FFFFFF"
           style={[styles.cta, getTerracottaShadow({ border: 'structural', intensity: 1.25 })]}
           contentStyle={styles.ctaContent}
           labelStyle={styles.ctaLabel}
         >
-          {crearCuentaInicial
-            ? 'Registrar Encargado e Ingresar'
-            : 'Ingresar como Administrador'}
+          {bloqueado ? `Bloqueado (${tiempoRestanteTexto})` : 'Ingresar como Administrador'}
         </Button>
       </View>
     </AuthScreenContainer>
@@ -260,24 +191,6 @@ const styles = StyleSheet.create({
     padding: spacing.lg + 2,
     gap: spacing.md,
   },
-  setupBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-    backgroundColor: cictatColors.surface,
-    borderColor: cictatColors.borderSoft,
-    borderWidth: 1.5,
-    borderRadius: radius.md,
-    padding: spacing.md,
-  },
-  setupBoxActivo: {
-    backgroundColor: cictatColors.ochreSoft,
-    borderColor: cictatColors.carbon,
-  },
-  setupTextos: { flex: 1, gap: 2 },
-  setupTitulo: { color: cictatColors.carbon, fontWeight: '800' },
-  setupDescripcion: { color: cictatColors.textSecondary },
   campoWrap: { gap: 2 },
   input: { backgroundColor: cictatColors.surfaceElevated },
   cta: { borderRadius: radius.md, marginTop: spacing.xs },

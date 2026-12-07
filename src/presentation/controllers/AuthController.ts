@@ -12,11 +12,13 @@
  *  - Si Supabase exige confirmar el correo, el perfil se crea en el primer
  *    inicio de sesión posterior, reconstruido desde `user_metadata`.
  */
+import { sanitizeInput, sanitizeInputONull } from '@/application/security/sanitizer';
 import { ErrorAuth, aErrorAuthInfo, type ErrorAuthInfo } from '@/domain/errors/ErrorAuth';
 import { ETIQUETA_ROL, type PerfilUsuario, type RolUsuario, type UUID } from '@/domain/models';
 import type {
   IAutenticacionGateway,
   IPerfilRepository,
+  ISecurityAuditRepository,
   MetadataRegistro,
   UsuarioAuth,
 } from '@/domain/repositories';
@@ -38,6 +40,7 @@ import {
 } from '@/domain/usecases/autenticacion';
 import { repositorios } from '@/infrastructure/repositories';
 import { RepositorioError, describirError } from '@/infrastructure/supabase/supabaseError';
+import { TABLAS } from '@/infrastructure/supabase/tables';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Entradas / salidas
@@ -74,10 +77,6 @@ export interface EntradaRegistroExterno {
 export interface EntradaAdmin {
   correo: string;
   password: string;
-  /** "Registrar cuenta de Encargado (Modo Setup)". */
-  crearCuentaInicial?: boolean;
-  nombreCompleto?: string;
-  confirmarPassword?: string;
 }
 
 export type ResultadoAuth =
@@ -88,6 +87,7 @@ export type ResultadoAuth =
 export interface AuthControllerDeps {
   gateway: IAutenticacionGateway;
   perfiles: IPerfilRepository;
+  auditoria: ISecurityAuditRepository;
 }
 
 interface DatosPerfil {
@@ -114,10 +114,12 @@ const recolectar = (pares: [string, string | null][]): Campos => {
 export class AuthController {
   private readonly gateway: IAutenticacionGateway;
   private readonly perfiles: IPerfilRepository;
+  private readonly auditoria: ISecurityAuditRepository;
 
   constructor(deps: AuthControllerDeps) {
     this.gateway = deps.gateway;
     this.perfiles = deps.perfiles;
+    this.auditoria = deps.auditoria;
   }
 
   // ── 1. Comunidad UJAT (estudiante / doctor de posgrado) ─────────────────────
@@ -128,14 +130,17 @@ export class AuthController {
         throw new ErrorAuth('validacion', 'Rol no válido para la comunidad UJAT.');
       }
       const esPrimerIngreso = Boolean(entrada.primerIngreso ?? entrada.nombreCompleto?.trim());
-      const correo = resolverCorreoInstitucional(entrada.correoInstitucional, entrada.matricula, entrada.rol);
+      const matriculaLimpia = sanitizeInput(entrada.matricula, 40);
+      const nombreSanitizado =
+        entrada.nombreCompleto !== undefined ? sanitizeInput(limpiarNombre(entrada.nombreCompleto), 150) : undefined;
+      const correo = resolverCorreoInstitucional(entrada.correoInstitucional, matriculaLimpia, entrada.rol);
       const campos = recolectar([
-        ['matricula', validarMatricula(entrada.matricula)],
+        ['matricula', validarMatricula(matriculaLimpia)],
         ['correo', validarCorreo(correo)],
         ['password', validarPassword(entrada.password)],
         ...(esPrimerIngreso
           ? ([
-              ['nombreCompleto', validarNombre(entrada.nombreCompleto ?? '')],
+              ['nombreCompleto', validarNombre(nombreSanitizado ?? '')],
               [
                 'confirmarPassword',
                 entrada.confirmarPassword === undefined
@@ -147,8 +152,8 @@ export class AuthController {
       ]);
       if (Object.keys(campos).length > 0) throw errorValidacion(campos);
 
-      const matricula = normalizarMatricula(entrada.matricula);
-      const nombre = entrada.nombreCompleto ? limpiarNombre(entrada.nombreCompleto) : undefined;
+      const matricula = normalizarMatricula(matriculaLimpia);
+      const nombre = nombreSanitizado ? limpiarNombre(nombreSanitizado) : undefined;
       const metadata: MetadataRegistro = {
         nombre_completo: nombre ?? '',
         rol: entrada.rol,
@@ -213,11 +218,15 @@ export class AuthController {
 
   registrarExterno(entrada: EntradaRegistroExterno): Promise<ResultadoAuth> {
     return this.ejecutar(async () => {
+      const nombreSanitizado = sanitizeInput(limpiarNombre(entrada.nombreCompleto), 150);
+      const telefonoSanitizado = sanitizeInput(entrada.telefono, 30);
+      const dependenciaSanitizada = sanitizeInput(limpiarNombre(entrada.dependenciaProcedencia), 180);
+
       const campos = recolectar([
-        ['nombreCompleto', validarNombre(entrada.nombreCompleto)],
+        ['nombreCompleto', validarNombre(nombreSanitizado)],
         ['correo', validarCorreo(entrada.correo)],
-        ['telefono', validarTelefono(entrada.telefono)],
-        ['dependenciaProcedencia', validarTextoRequerido(entrada.dependenciaProcedencia, 'Indica tu institución o empresa de procedencia.')],
+        ['telefono', validarTelefono(telefonoSanitizado)],
+        ['dependenciaProcedencia', validarTextoRequerido(dependenciaSanitizada, 'Indica tu institución o empresa de procedencia.')],
         ['password', validarPassword(entrada.password)],
         [
           'confirmarPassword',
@@ -229,9 +238,9 @@ export class AuthController {
       if (Object.keys(campos).length > 0) throw errorValidacion(campos);
 
       const correo = normalizarCorreo(entrada.correo);
-      const nombre = limpiarNombre(entrada.nombreCompleto);
-      const telefono = entrada.telefono.trim();
-      const dependencia = limpiarNombre(entrada.dependenciaProcedencia);
+      const nombre = limpiarNombre(nombreSanitizado);
+      const telefono = telefonoSanitizado;
+      const dependencia = limpiarNombre(dependenciaSanitizada);
 
       const acceso = await this.autenticarOActivar(
         correo,
@@ -257,56 +266,59 @@ export class AuthController {
     });
   }
 
-  // ── 3. Administrador (Encargado CICTAT) ─────────────────────────────────────
+  // ── 3. Administrador (Encargado CICTAT · sólo cuentas previamente autorizadas) ──
 
   autenticarAdmin(entrada: EntradaAdmin): Promise<ResultadoAuth> {
     return this.ejecutar(async () => {
-      const modoSetup = Boolean(entrada.crearCuentaInicial);
       const campos = recolectar([
         ['correo', validarCorreo(entrada.correo)],
         ['password', validarPassword(entrada.password)],
-        ...(modoSetup
-          ? ([
-              ['nombreCompleto', validarNombre(entrada.nombreCompleto ?? '')],
-              [
-                'confirmarPassword',
-                entrada.confirmarPassword === undefined
-                  ? null
-                  : validarConfirmacion(entrada.password, entrada.confirmarPassword),
-              ],
-            ] as [string, string | null][])
-          : []),
       ]);
       if (Object.keys(campos).length > 0) throw errorValidacion(campos);
 
       const correo = normalizarCorreo(entrada.correo);
-      const nombre = entrada.nombreCompleto ? limpiarNombre(entrada.nombreCompleto) : undefined;
+      const usuario = await this.gateway.iniciarSesion(correo, entrada.password);
 
-      const acceso = await this.autenticarOActivar(
-        correo,
-        entrada.password,
-        {
-          nombre_completo: nombre ?? '',
-          rol: 'administrador',
-          matricula: null,
-          telefono: null,
-          dependencia_procedencia: DEPENDENCIA_COMUNIDAD_UJAT,
-        },
-        {
-          permitirRegistro: modoSetup,
-          mensajeCredenciales:
-            'Correo o contraseña incorrectos. Si es la primera configuración, activa «Registrar cuenta de Encargado (Modo Setup)».',
-        },
-      );
-      if (acceso.pendiente) return this.pendienteDeConfirmacion(correo);
+      try {
+        const perfil = await this.perfiles.obtenerPorId(usuario.id);
 
-      return this.completarSesion(
-        acceso.usuario,
-        'administrador',
-        correo,
-        { nombre, matricula: null, telefono: null, dependencia: DEPENDENCIA_COMUNIDAD_UJAT },
-        'Esta cuenta no tiene perfil de administrador. Activa «Registrar cuenta de Encargado (Modo Setup)» para crearlo.',
-      );
+        if (!perfil || perfil.rol !== 'administrador') {
+          // Registrar el intento crítico mientras aún hay sesión autenticada (RLS),
+          // y cerrar la sesión inmediatamente después sin filtrar el rol real.
+          await this.auditoria.registrar({
+            evento: 'INTENTO_ACCESO_ADMIN_NO_AUTORIZADO',
+            severidad: 'CRITICAL',
+            usuario_id: usuario.id,
+            tabla_afectada: TABLAS.perfilesUsuarios,
+            detalle: {
+              origen: '/auth/admin',
+              correo_intentado: correo,
+              perfil_encontrado: Boolean(perfil),
+            },
+          });
+          await this.gateway.cerrarSesion().catch(() => undefined);
+          throw new ErrorAuth(
+            'credenciales_invalidas',
+            'Acceso denegado. Verifica tus credenciales o solicita autorización administrativa.',
+          );
+        }
+
+        void this.auditoria.registrar({
+          evento: 'LOGIN_ADMIN_EXITOSO',
+          severidad: 'INFO',
+          usuario_id: usuario.id,
+          tabla_afectada: TABLAS.perfilesUsuarios,
+          detalle: {
+            origen: '/auth/admin',
+            correo: perfil.correo,
+          },
+        });
+
+        return { ok: true, estado: 'autenticado', userId: usuario.id, perfil, perfilCreado: false };
+      } catch (e) {
+        await this.gateway.cerrarSesion().catch(() => undefined);
+        throw e;
+      }
     });
   }
 
@@ -386,7 +398,7 @@ export class AuthController {
 
       // Sin perfil: se reconstruye con lo capturado o con el `user_metadata` del registro.
       const meta = usuario.metadata;
-      const nombre = datos.nombre || meta.nombre_completo?.trim();
+      const nombre = sanitizeInput(datos.nombre || meta.nombre_completo, 150);
       if (!nombre) throw new ErrorAuth('perfil_incompleto', mensajeSinPerfil);
 
       const perfil = await this.perfiles.crear({
@@ -394,9 +406,9 @@ export class AuthController {
         nombre_completo: nombre,
         correo: usuario.correo ?? correo,
         rol: rolEsperado,
-        matricula: datos.matricula ?? meta.matricula ?? null,
-        telefono: datos.telefono ?? meta.telefono ?? null,
-        dependencia_procedencia: datos.dependencia ?? meta.dependencia_procedencia ?? null,
+        matricula: sanitizeInputONull(datos.matricula ?? meta.matricula, 40),
+        telefono: sanitizeInputONull(datos.telefono ?? meta.telefono, 30),
+        dependencia_procedencia: sanitizeInputONull(datos.dependencia ?? meta.dependencia_procedencia, 180),
       });
       return { ok: true, estado: 'autenticado', userId: usuario.id, perfil, perfilCreado: true };
     } catch (e) {
@@ -456,5 +468,6 @@ export class AuthController {
 export const authController = new AuthController({
   gateway: repositorios.autenticacion,
   perfiles: repositorios.perfiles,
+  auditoria: repositorios.auditoria,
 });
 

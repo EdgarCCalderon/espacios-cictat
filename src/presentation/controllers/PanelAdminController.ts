@@ -9,6 +9,12 @@
  * `RepositorioError` con `message`, `details`, `hint` y `code` reales de
  * PostgREST, sin ocultar nunca la causa.
  */
+import {
+  exigirUUID,
+  sanitizeInput,
+  sanitizeInputONull,
+  sanitizarUrlImagen,
+} from '@/application/security/sanitizer';
 import type {
   Espacio,
   EstadoDictamen,
@@ -16,7 +22,11 @@ import type {
   HistorialAuditoriaItem,
   ISODate,
   NuevoDocumentoSolicitud,
+  PerfilUsuario,
   ReporteOcupacionDTO,
+  ResumenSeguridad24h,
+  SecurityAuditLogItem,
+  SeveridadSeguridad,
   SolicitudAdminItem,
   SolicitudReserva,
   UUID,
@@ -25,7 +35,10 @@ import type {
   IDocumentoSolicitudRepository,
   IEspacioRepository,
   IHistorialSolicitudRepository,
+  IPerfilRepository,
+  ISecurityAuditRepository,
   ISolicitudReservaRepository,
+  ReferenciaDocumentoStorage,
 } from '@/domain/repositories';
 import {
   calcularColisionesPendientes,
@@ -33,12 +46,60 @@ import {
   obtenerFechaDemoValidada,
 } from '@/domain/usecases/panelAdmin';
 import { repositorios } from '@/infrastructure/repositories';
+import { SIGNED_URL_TTL_SEGUNDOS } from '@/infrastructure/supabase/tables';
 
 export interface PanelAdminControllerDeps {
   solicitudes: ISolicitudReservaRepository;
   espacios: IEspacioRepository;
   documentos: IDocumentoSolicitudRepository;
   historial: IHistorialSolicitudRepository;
+  auditoria: ISecurityAuditRepository;
+  perfiles: IPerfilRepository;
+}
+
+export interface ResultadoLogsSeguridad {
+  logs: SecurityAuditLogItem[];
+  resumen24h: ResumenSeguridad24h;
+}
+
+const PATRON_EVENTO_SOSPECHOSO =
+  /INTENTO_|BLOQUEO_|RECHAZADO_SEGURIDAD|RATE_LIMIT|ESCALADA|NO_AUTORIZADO|DENEGADO|SOSPECHOS|ATAQUE|FORBIDDEN|FUERZA_BRUTA/i;
+
+const PATRON_EVENTO_ADMIN = /(?:^|_)ADMIN(?:_|$)/i;
+
+/** Indica si un evento corresponde a actividad sospechosa / alerta de seguridad. */
+export function esEventoSospechoso(
+  item: Pick<SecurityAuditLogItem, 'severidad' | 'evento'>,
+): boolean {
+  const sev = String(item.severidad ?? '').toUpperCase();
+  return (
+    sev === 'CRITICAL' ||
+    sev === 'WARNING' ||
+    PATRON_EVENTO_SOSPECHOSO.test(item.evento ?? '')
+  );
+}
+
+/** Indica si un evento corresponde a actividad de un administrador. */
+export function esEventoDeAdmin(
+  item: Pick<SecurityAuditLogItem, 'evento' | 'usuario'>,
+): boolean {
+  if (item.usuario?.rol === 'administrador') return true;
+  if (
+    !PATRON_EVENTO_SOSPECHOSO.test(item.evento ?? '') &&
+    PATRON_EVENTO_ADMIN.test(item.evento ?? '')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Regla del Monitor de Seguridad: sólo mostrar eventos sospechosos
+ * (CRITICAL / WARNING / bloqueos) y actividad de Administradores,
+ * excluyendo eventos rutinarios INFO de usuarios regulares.
+ */
+export function esEventoRelevanteMonitorSeguridad(item: SecurityAuditLogItem): boolean {
+  return esEventoSospechoso(item) || esEventoDeAdmin(item);
 }
 
 export interface ResultadoDictamenAdmin {
@@ -57,12 +118,16 @@ export class PanelAdminController {
   private readonly espacios: IEspacioRepository;
   private readonly documentos: IDocumentoSolicitudRepository;
   private readonly historial: IHistorialSolicitudRepository;
+  private readonly auditoria: ISecurityAuditRepository;
+  private readonly perfiles: IPerfilRepository;
 
   constructor(deps: PanelAdminControllerDeps) {
     this.solicitudes = deps.solicitudes;
     this.espacios = deps.espacios;
     this.documentos = deps.documentos;
     this.historial = deps.historial;
+    this.auditoria = deps.auditoria;
+    this.perfiles = deps.perfiles;
   }
 
   // ── 1. Bandeja de solicitudes con detección de colisiones en memoria ────────
@@ -80,14 +145,10 @@ export class PanelAdminController {
     nuevoEstado: EstadoDictamen,
     motivo?: string,
   ): Promise<ResultadoDictamenAdmin> {
-    if (!solicitudId.trim()) {
-      throw new Error('Falta el identificador de la solicitud a dictaminar.');
-    }
-    if (!adminId.trim()) {
-      throw new Error('No se identificó la sesión del administrador.');
-    }
+    const sid = exigirUUID(solicitudId, 'identificador de la solicitud');
+    const aid = exigirUUID(adminId, 'identificador del administrador');
 
-    const motivoLimpio = motivo?.trim() ? motivo.trim() : null;
+    const motivoLimpio = sanitizeInputONull(motivo, 500);
     if ((nuevoEstado === 'rechazada' || nuevoEstado === 'cancelada') && !motivoLimpio) {
       throw new Error(
         nuevoEstado === 'rechazada'
@@ -97,8 +158,8 @@ export class PanelAdminController {
     }
 
     const solicitudActualizada = await this.solicitudes.dictaminar({
-      solicitudId,
-      adminId,
+      solicitudId: sid,
+      adminId: aid,
       nuevoEstado,
       motivo: motivoLimpio,
       fechaDictamenISO: new Date().toISOString(),
@@ -125,14 +186,41 @@ export class PanelAdminController {
     espacioId: UUID,
     datos: Partial<Espacio>,
   ): Promise<Espacio> {
+    const eid = exigirUUID(espacioId, 'identificador del espacio');
     if (datos.capacidad !== undefined && (!Number.isFinite(datos.capacidad) || datos.capacidad < 1)) {
       throw new Error('La capacidad del espacio debe ser un número mayor o igual a 1.');
     }
-    return this.espacios.actualizar(espacioId, datos);
+
+    const datosSanitizados: Partial<Espacio> = { ...datos };
+    if (datos.nombre !== undefined) {
+      datosSanitizados.nombre = sanitizeInput(datos.nombre, 120);
+    }
+    if (datos.equipamiento_incluido !== undefined) {
+      datosSanitizados.equipamiento_incluido = sanitizeInputONull(datos.equipamiento_incluido, 1000);
+    }
+    if (datos.reglamento !== undefined) {
+      datosSanitizados.reglamento = sanitizeInputONull(datos.reglamento, 1000);
+    }
+    if (datos.imagenes !== undefined) {
+      const imgsSeguras = (datos.imagenes ?? [])
+        .map((url) => sanitizarUrlImagen(url))
+        .filter((u): u is string => Boolean(u));
+      datosSanitizados.imagenes = imgsSeguras;
+      datosSanitizados.imagen_url = imgsSeguras.length > 0 ? imgsSeguras.join('||') : null;
+    } else if (datos.imagen_url !== undefined) {
+      const partes = (datos.imagen_url ?? '')
+        .split('||')
+        .map((url) => sanitizarUrlImagen(url))
+        .filter((u): u is string => Boolean(u));
+      datosSanitizados.imagen_url = partes.length > 0 ? partes.join('||') : null;
+    }
+
+    return this.espacios.actualizar(eid, datosSanitizados);
   }
 
   async toggleEstadoEspacio(espacioId: UUID, estaActivo: boolean): Promise<Espacio> {
-    return this.espacios.actualizar(espacioId, { esta_activo: estaActivo });
+    const eid = exigirUUID(espacioId, 'identificador del espacio');
+    return this.espacios.actualizar(eid, { esta_activo: estaActivo });
   }
 
   // ── 4. Reporte de ocupación, KPIs y bitácora de auditoría ──────────────────
@@ -178,7 +266,8 @@ export class PanelAdminController {
   // ── 5. Generador de datos demo (independiente de la Fase 5) ─────────────────
 
   async generarDatosDemoParaPruebas(adminUserId: UUID): Promise<ResultadoDemoAdmin> {
-    if (!adminUserId.trim()) {
+    const aid = exigirUUID(adminUserId, 'identificador del administrador');
+    if (!aid) {
       throw new Error('Debes tener sesión activa de Administrador para generar datos demo.');
     }
 
@@ -284,10 +373,79 @@ export class PanelAdminController {
     };
   }
 
-  // ── Auxiliar: abrir o resolver URL de un documento adjunto ─────────────────
+  // ── 6. Monitor de Seguridad y Auditoría (`security_audit_logs`) ────────────
 
-  async obtenerUrlDocumento(storagePath: string): Promise<string | null> {
-    return this.documentos.obtenerUrlDescarga(storagePath);
+  async listarLogsSeguridad(
+    severidad?: SeveridadSeguridad,
+    limite = 200,
+  ): Promise<ResultadoLogsSeguridad> {
+    const hace24hISO = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const [crudos, crudos24h] = await Promise.all([
+      this.auditoria.listar({ severidad, limite }),
+      this.auditoria.listar({ desdeISO: hace24hISO, limite: 500 }),
+    ]);
+
+    const userIds = Array.from(
+      new Set(
+        [...crudos, ...crudos24h]
+          .map((l) => l.usuario_id)
+          .filter((id): id is UUID => typeof id === 'string' && id.length > 0),
+      ),
+    );
+
+    const mapaPerfiles = new Map<
+      UUID,
+      Pick<PerfilUsuario, 'id' | 'nombre_completo' | 'correo' | 'rol'>
+    >();
+
+    if (userIds.length > 0) {
+      try {
+        const perfiles = await this.perfiles.obtenerResumenPorIds(userIds);
+        for (const p of perfiles) {
+          mapaPerfiles.set(p.id, p);
+        }
+      } catch (err) {
+        console.warn('[PanelAdminController] No se pudieron enriquecer perfiles en logs:', err);
+      }
+    }
+
+    const enriquecer = (lista: typeof crudos): SecurityAuditLogItem[] =>
+      lista
+        .map((l) => ({
+          ...l,
+          usuario: l.usuario_id ? mapaPerfiles.get(l.usuario_id) ?? null : null,
+        }))
+        .filter(esEventoRelevanteMonitorSeguridad);
+
+    const logs = enriquecer(crudos);
+    const logs24hRelevantes = enriquecer(crudos24h);
+
+    let critical = 0;
+    let warning = 0;
+    let info = 0;
+    for (const item of logs24hRelevantes) {
+      const sev = String(item.severidad ?? '').toUpperCase();
+      if (sev === 'CRITICAL') critical += 1;
+      else if (sev === 'WARNING') warning += 1;
+      else if (sev === 'INFO') info += 1;
+    }
+
+    const resumen24h: ResumenSeguridad24h = {
+      critical,
+      warning,
+      info,
+      total: critical + warning + info,
+    };
+
+    return { logs, resumen24h };
+  }
+
+  // ── Auxiliar: generar Signed URL temporal (300 s) de un documento privado ──
+
+  async obtenerUrlDocumento(
+    documento: ReferenciaDocumentoStorage,
+  ): Promise<string | null> {
+    return this.documentos.obtenerUrlFirmada(documento, SIGNED_URL_TTL_SEGUNDOS);
   }
 }
 
@@ -297,4 +455,6 @@ export const panelAdminController = new PanelAdminController({
   espacios: repositorios.espacios,
   documentos: repositorios.documentos,
   historial: repositorios.historial,
+  auditoria: repositorios.auditoria,
+  perfiles: repositorios.perfiles,
 });

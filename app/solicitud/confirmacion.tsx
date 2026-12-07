@@ -17,11 +17,13 @@ import { ActivityIndicator, Platform, ScrollView, StyleSheet, View } from 'react
 import { Button, Snackbar, Text } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { normalizarUUID } from '@/application/security/sanitizer';
 import { generadorFormatoPDFService } from '@/application/services/GeneradorFormatoPDFService';
-import type { Espacio, SolicitudReserva } from '@/domain/models';
+import type { DocumentoSolicitud, Espacio, SolicitudReserva } from '@/domain/models';
 import { formatearFechaLarga } from '@/domain/usecases/calendario';
+import { repositorios } from '@/infrastructure/repositories';
 import { supabase } from '@/infrastructure/supabase/supabaseClient';
-import { TABLAS } from '@/infrastructure/supabase/tables';
+import { SIGNED_URL_TTL_SEGUNDOS, TABLAS } from '@/infrastructure/supabase/tables';
 import { BrushTitle } from '@/presentation/components/common/BrushTitle';
 import { useAuth } from '@/presentation/context/AuthContext';
 import { normalizarParametro } from '@/presentation/controllers/useAuthController';
@@ -40,7 +42,9 @@ export default function ConfirmacionSolicitudScreen() {
     pdfUri?: string;
   }>();
 
-  const solicitudId = normalizarParametro(rawParams.solicitudId);
+  const rawSolicitudId = normalizarParametro(rawParams.solicitudId);
+  const solicitudId = normalizarUUID(rawSolicitudId);
+  const solicitudIdInvalido = !!rawSolicitudId && !solicitudId;
   const paramPdfUri = normalizarParametro(rawParams.pdfUri);
 
   const [solicitud, setSolicitud] = useState<SolicitudReserva | null>(null);
@@ -114,12 +118,13 @@ export default function ConfirmacionSolicitudScreen() {
             .maybeSingle();
 
           if (docData?.storage_path) {
-            const { data: urlData } = supabase.storage
-              .from('formatos_pdf')
-              .getPublicUrl(docData.storage_path);
+            const signedUrl = await repositorios.documentos.obtenerUrlFirmada(
+              docData as DocumentoSolicitud,
+              SIGNED_URL_TTL_SEGUNDOS,
+            );
 
-            if (urlData?.publicUrl) {
-              await generadorFormatoPDFService.descargarOCompartirPDF(urlData.publicUrl);
+            if (signedUrl) {
+              await generadorFormatoPDFService.descargarOCompartirPDF(signedUrl);
               return;
             }
           }
@@ -135,6 +140,43 @@ export default function ConfirmacionSolicitudScreen() {
   }, [paramPdfUri, perfil, espacio, solicitud, solicitudId]);
 
   const folioTexto = solicitudId ? `CICTAT-${solicitudId.slice(0, 8).toUpperCase()}` : 'CICTAT-REGISTRADO';
+
+  if (solicitudIdInvalido) {
+    return (
+      <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
+        <ScrollView contentContainerStyle={styles.content}>
+          <View style={styles.centroHeader}>
+            <View style={[styles.exitoCircle, getTerracottaShadow({ border: 'structural', intensity: 1.2 })]}>
+              <MaterialCommunityIcons name="shield-alert-outline" size={50} color={cictatColors.warning} />
+            </View>
+            <BrushTitle text="Identificador Inválido" highlight="Inválido" size="lg" />
+            <Text variant="bodyLarge" style={styles.subtitulo}>
+              El identificador de solicitud proporcionado no tiene un formato válido.
+            </Text>
+          </View>
+          <View style={styles.accionesSecundarias}>
+            <Button
+              mode="contained"
+              icon="clipboard-text-clock"
+              onPress={() => router.replace('/solicitud/mis-solicitudes')}
+              buttonColor={cictatColors.verde1}
+              textColor="#FFFFFF"
+            >
+              Ver Mis Solicitudes
+            </Button>
+            <Button
+              mode="text"
+              icon="home"
+              onPress={() => router.replace('/')}
+              textColor={cictatColors.textSecondary}
+            >
+              Volver al Catálogo de Espacios
+            </Button>
+          </View>
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>

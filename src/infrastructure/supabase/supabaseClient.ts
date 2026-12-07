@@ -24,11 +24,12 @@ const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '';
 /** URL a la que se conecta el cliente (para diagnóstico en UI). */
 export const supabaseUrl = SUPABASE_URL;
 
-/** Versión enmascarada de la URL/llave, segura para mostrar en consola/UI. */
+/** Indica si las variables de entorno fueron configuradas (ver `.env.example`). */
+export const isSupabaseConfigured = SUPABASE_URL.length > 0 && SUPABASE_ANON_KEY.length > 0;
+
+/** Diagnóstico mínimo sin exposición de llaves o prefijos secretos. */
 export const supabaseDiagnostico = {
-  url: SUPABASE_URL || '(vacía → usando placeholder)',
-  keyPrefix: SUPABASE_ANON_KEY ? SUPABASE_ANON_KEY.slice(0, 15) + '…' : '(vacía)',
-  keyLength: SUPABASE_ANON_KEY.length,
+  configured: isSupabaseConfigured,
   keyFormat: SUPABASE_ANON_KEY.startsWith('sb_publishable_')
     ? 'sb_publishable'
     : SUPABASE_ANON_KEY.startsWith('eyJ')
@@ -38,14 +39,14 @@ export const supabaseDiagnostico = {
         : 'vacía',
 };
 
-if (!isServer) {
-  console.log('[Espacios CICTAT] Supabase →', supabaseDiagnostico);
+if (__DEV__ && !isServer) {
+  console.log('[Espacios CICTAT] Supabase inicializado:', {
+    configured: isSupabaseConfigured,
+    keyFormat: supabaseDiagnostico.keyFormat,
+  });
 }
 
-/** Indica si las variables de entorno fueron configuradas (ver `.env.example`). */
-export const isSupabaseConfigured = SUPABASE_URL.length > 0 && SUPABASE_ANON_KEY.length > 0;
-
-if (!isSupabaseConfigured && !isServer) {
+if (__DEV__ && !isSupabaseConfigured && !isServer) {
   console.warn(
     '[Espacios CICTAT] Faltan EXPO_PUBLIC_SUPABASE_URL / EXPO_PUBLIC_SUPABASE_ANON_KEY. ' +
       'Copia .env.example a .env y reinicia Metro (npx expo start -c).',
