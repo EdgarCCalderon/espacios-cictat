@@ -16,7 +16,10 @@ import type {
   ISOTime,
   NuevoDocumentoSolicitud,
   NuevoPerfilUsuario,
+  NuevoSecurityAuditLog,
   PerfilUsuario,
+  SecurityAuditLog,
+  SeveridadSeguridad,
   SolicitudReserva,
   SolicitudReservaCalendario,
   UUID,
@@ -25,6 +28,8 @@ import type { SolicitudAdminSinColision } from '../usecases/panelAdmin';
 
 export interface IPerfilRepository {
   obtenerPorId(id: UUID): Promise<PerfilUsuario | null>;
+  /** Perfiles resumidos por lote (para enriquecer bitácoras). */
+  obtenerResumenPorIds(ids: readonly UUID[]): Promise<Pick<PerfilUsuario, 'id' | 'nombre_completo' | 'correo' | 'rol'>[]>;
   /**
    * Inserta la fila de `perfiles_usuarios` del usuario autenticado.
    * Si ya existía (condición de carrera / reintento) devuelve la existente.
@@ -139,9 +144,43 @@ export interface ISolicitudReservaRepository {
 // Documentos adjuntos y Bitácora de Auditoría
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** Referencia mínima a un archivo en Storage (bucket privado). */
+export interface ReferenciaDocumentoStorage {
+  storage_path: string;
+  storage_bucket?: string | null;
+  tipo_documento?: string | null;
+}
+
 export interface IDocumentoSolicitudRepository {
   crearVarios(documentos: readonly NuevoDocumentoSolicitud[]): Promise<DocumentoSolicitud[]>;
-  obtenerUrlDescarga(storagePath: string): Promise<string | null>;
+  /**
+   * Genera una Signed URL TEMPORAL (por defecto 300 s) para un archivo de un
+   * bucket privado. Nunca devuelve URLs públicas. `null` si no existe o no hay permiso (RLS).
+   */
+  obtenerUrlFirmada(documento: ReferenciaDocumentoStorage, segundos?: number): Promise<string | null>;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Seguridad: bitácora `security_audit_logs`
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface FiltroLogsSeguridad {
+  severidad?: SeveridadSeguridad;
+  /** ISO-8601: sólo logs a partir de esta fecha. */
+  desdeISO?: ISODateTime;
+  limite?: number;
+}
+
+export interface ISecurityAuditRepository {
+  /**
+   * Registra un evento de seguridad. Nunca lanza: si RLS impide el insert, se
+   * reporta como advertencia y el flujo de la app continúa.
+   */
+  registrar(evento: NuevoSecurityAuditLog): Promise<boolean>;
+  /** Sólo administradores (RLS). */
+  listar(filtro?: FiltroLogsSeguridad): Promise<SecurityAuditLog[]>;
+  /** Conteo por severidad desde `desdeISO` (sólo administradores). */
+  contarPorSeveridad(desdeISO: ISODateTime): Promise<Record<SeveridadSeguridad, number>>;
 }
 
 export interface IHistorialSolicitudRepository {

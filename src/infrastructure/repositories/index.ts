@@ -5,7 +5,10 @@
  * de permisos siempre llega a la UI con message/details/hint/code reales.
  */
 import type { User } from '@supabase/supabase-js';
+import { Platform } from 'react-native';
 
+import { esRutaStorageSegura } from '@/application/security/fileSecurity';
+import { esFechaISOValida, esUUIDValido, exigirUUID } from '@/application/security/sanitizer';
 import { ErrorAuth } from '@/domain/errors/ErrorAuth';
 import type {
   DocumentoSolicitud,
@@ -15,7 +18,10 @@ import type {
   ISODate,
   NuevoDocumentoSolicitud,
   NuevoPerfilUsuario,
+  NuevoSecurityAuditLog,
   PerfilUsuario,
+  SecurityAuditLog,
+  SeveridadSeguridad,
   SolicitudReserva,
   SolicitudReservaCalendario,
   UUID,
@@ -23,23 +29,26 @@ import type {
 import type {
   CambioEnVivo,
   EntradaCrearSolicitudDemo,
+  FiltroLogsSeguridad,
   IAutenticacionGateway,
   ICambiosEnVivoGateway,
   IDocumentoSolicitudRepository,
   IEspacioRepository,
   IHistorialSolicitudRepository,
   IPerfilRepository,
+  ISecurityAuditRepository,
   ISolicitudReservaRepository,
   MetadataRegistro,
   OpcionesSuscripcion,
   ParametrosDictamenSolicitud,
+  ReferenciaDocumentoStorage,
   ResultadoRegistro,
   UsuarioAuth,
 } from '@/domain/repositories';
 import type { SolicitudAdminSinColision } from '@/domain/usecases/panelAdmin';
 import { supabase } from '../supabase/supabaseClient';
 import { lanzarSiError } from '../supabase/supabaseError';
-import { BUCKETS, TABLAS } from '../supabase/tables';
+import { BUCKETS, SIGNED_URL_TTL_SEGUNDOS, TABLAS, VISTAS } from '../supabase/tables';
 
 export { RepositorioError, describirError, errorInfoDesde } from '../supabase/supabaseError';
 export type { ErrorInfo } from '../supabase/supabaseError';
@@ -50,9 +59,23 @@ export type { ErrorInfo } from '../supabase/supabaseError';
 
 export class SupabasePerfilRepository implements IPerfilRepository {
   async obtenerPorId(id: UUID): Promise<PerfilUsuario | null> {
+    if (!esUUIDValido(id)) return null;
     const res = await supabase.from(TABLAS.perfilesUsuarios).select('*').eq('id', id).maybeSingle();
     lanzarSiError('No se pudo cargar el perfil (perfiles_usuarios)', res);
     return (res.data as PerfilUsuario | null) ?? null;
+  }
+
+  async obtenerResumenPorIds(
+    ids: readonly UUID[],
+  ): Promise<Pick<PerfilUsuario, 'id' | 'nombre_completo' | 'correo' | 'rol'>[]> {
+    const validos = Array.from(new Set(ids.filter((id) => esUUIDValido(id))));
+    if (validos.length === 0) return [];
+    const res = await supabase
+      .from(TABLAS.perfilesUsuarios)
+      .select('id,nombre_completo,correo,rol')
+      .in('id', validos);
+    lanzarSiError('No se pudieron cargar los perfiles (perfiles_usuarios)', res);
+    return (res.data ?? []) as Pick<PerfilUsuario, 'id' | 'nombre_completo' | 'correo' | 'rol'>[];
   }
 
   async crear(perfil: NuevoPerfilUsuario): Promise<PerfilUsuario> {
@@ -195,12 +218,14 @@ export class SupabaseEspacioRepository implements IEspacioRepository {
   }
 
   async obtenerPorId(id: UUID): Promise<Espacio | null> {
+    if (!esUUIDValido(id)) return null;
     const res = await supabase.from(TABLAS.espacios).select('*').eq('id', id).maybeSingle();
     lanzarSiError('No se pudo consultar el espacio (espacios)', res);
     return (res.data as Espacio | null) ?? null;
   }
 
   async actualizar(espacioId: UUID, datos: Partial<Espacio>): Promise<Espacio> {
+    const id = exigirUUID(espacioId, 'identificador del espacio');
     const payload: Record<string, unknown> = {
       ...datos,
       updated_at: new Date().toISOString(),
@@ -211,7 +236,7 @@ export class SupabaseEspacioRepository implements IEspacioRepository {
     const res = await supabase
       .from(TABLAS.espacios)
       .update(payload)
-      .eq('id', espacioId)
+      .eq('id', id)
       .select('*')
       .single();
     lanzarSiError('No se pudo actualizar el espacio (espacios)', res);
@@ -223,7 +248,10 @@ export class SupabaseEspacioRepository implements IEspacioRepository {
 // Solicitudes de reserva (proyección pública + operaciones administrativas)
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Columnas mínimas para el calendario público: sin `usuario_id` ni `tema_evento`. */
+/**
+ * Columnas de la vista pública sanitizada `calendario_publico_disponibilidad`
+ * (sin `usuario_id` ni `tema_evento`).
+ */
 const COLUMNAS_CALENDARIO =
   'id,espacio_id,fecha_evento,hora_inicio,hora_fin,hora_fin_limpieza,estado';
 
@@ -267,14 +295,16 @@ export class SupabaseSolicitudReservaRepository implements ISolicitudReservaRepo
     espacioId: UUID,
     fechaISO: ISODate,
   ): Promise<SolicitudReservaCalendario[]> {
+    // Anti-IDOR: se consulta la VISTA pública sanitizada, nunca la tabla con datos personales.
+    if (!esUUIDValido(espacioId) || !esFechaISOValida(fechaISO)) return [];
     const res = await supabase
-      .from(TABLAS.solicitudesReservas)
+      .from(VISTAS.calendarioPublico)
       .select(COLUMNAS_CALENDARIO)
       .eq('espacio_id', espacioId)
       .eq('fecha_evento', fechaISO)
       .in('estado', ['pendiente', 'aprobada'])
       .order('hora_inicio', { ascending: true });
-    lanzarSiError('No se pudo consultar las reservas (solicitudes_reservas)', res);
+    lanzarSiError('No se pudo consultar la disponibilidad (calendario_publico_disponibilidad)', res);
     return (res.data ?? []) as SolicitudReservaCalendario[];
   }
 
@@ -313,15 +343,17 @@ export class SupabaseSolicitudReservaRepository implements ISolicitudReservaRepo
   }
 
   async dictaminar(params: ParametrosDictamenSolicitud): Promise<SolicitudReserva> {
+    const solicitudId = exigirUUID(params.solicitudId, 'identificador de la solicitud');
+    const adminId = exigirUUID(params.adminId, 'identificador del administrador');
     const res = await supabase
       .from(TABLAS.solicitudesReservas)
       .update({
         estado: params.nuevoEstado,
-        evaluado_por_admin_id: params.adminId,
+        evaluado_por_admin_id: adminId,
         fecha_dictamen: params.fechaDictamenISO,
         motivo_rechazo_cancelacion: params.motivo,
       })
-      .eq('id', params.solicitudId)
+      .eq('id', solicitudId)
       .select('*')
       .single();
 
@@ -365,23 +397,103 @@ export class SupabaseDocumentoSolicitudRepository implements IDocumentoSolicitud
     return (res.data ?? []) as DocumentoSolicitud[];
   }
 
-  async obtenerUrlDescarga(storagePath: string): Promise<string | null> {
-    const limpio = storagePath.trim();
-    if (!limpio) return null;
-    if (/^https?:\/\//i.test(limpio)) return limpio;
+  async obtenerUrlFirmada(
+    documento: ReferenciaDocumentoStorage,
+    segundos: number = SIGNED_URL_TTL_SEGUNDOS,
+  ): Promise<string | null> {
+    const ruta = documento.storage_path?.trim();
+    // Rutas absolutas, URLs completas o con "../" se rechazan (path traversal / URLs públicas heredadas).
+    if (!esRutaStorageSegura(ruta)) return null;
 
-    const buckets = limpio.includes('/identificacion/')
-      ? ['identificaciones', BUCKETS.documentosSolicitud, 'formatos_pdf']
-      : ['formatos_pdf', BUCKETS.documentosSolicitud, 'identificaciones'];
+    const ttl = Math.min(Math.max(30, Math.floor(segundos)), 3600);
+    const declarado = documento.storage_bucket?.trim();
+    const bucketsPermitidos = new Set<string>(Object.values(BUCKETS));
+    const porTipo =
+      documento.tipo_documento === 'formato_pdf_prellenado'
+        ? [BUCKETS.formatosPdf, BUCKETS.identificaciones]
+        : [BUCKETS.identificaciones, BUCKETS.formatosPdf];
+    const candidatos = Array.from(
+      new Set<string>([
+        ...(declarado && bucketsPermitidos.has(declarado) ? [declarado] : []),
+        ...porTipo,
+        BUCKETS.documentosSolicitud,
+      ]),
+    );
 
-    for (const b of buckets) {
-      const { data, error } = await supabase.storage.from(b).createSignedUrl(limpio, 3600);
+    for (const bucket of candidatos) {
+      const { data, error } = await supabase.storage.from(bucket).createSignedUrl(ruta, ttl);
       if (!error && data?.signedUrl) return data.signedUrl;
-      const pub = supabase.storage.from(b).getPublicUrl(limpio);
-      if (pub.data?.publicUrl) return pub.data.publicUrl;
     }
-
     return null;
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Seguridad: bitácora `security_audit_logs`
+// ─────────────────────────────────────────────────────────────────────────────
+
+const normalizarSeveridad = (valor: unknown): SeveridadSeguridad | null => {
+  const s = String(valor ?? '').toUpperCase();
+  return s === 'CRITICAL' || s === 'WARNING' || s === 'INFO' ? s : null;
+};
+
+export class SupabaseSecurityAuditRepository implements ISecurityAuditRepository {
+  async registrar(evento: NuevoSecurityAuditLog): Promise<boolean> {
+    try {
+      const { error } = await supabase.from(TABLAS.securityAuditLogs).insert({
+        evento: evento.evento,
+        severidad: evento.severidad,
+        usuario_id: esUUIDValido(evento.usuario_id) ? evento.usuario_id : null,
+        detalle: {
+          ...(evento.detalle ?? {}),
+          plataforma: Platform.OS,
+          registrado_desde: 'app_cliente',
+        },
+        tabla_afectada: evento.tabla_afectada ?? null,
+      });
+      if (error) {
+        if (__DEV__) {
+          console.warn(`[Seguridad] No se pudo registrar ${evento.evento} (¿política INSERT de security_audit_logs?):`, error.message);
+        }
+        return false;
+      }
+      return true;
+    } catch (err) {
+      if (__DEV__) console.warn('[Seguridad] Error al registrar evento de auditoría:', err);
+      return false;
+    }
+  }
+
+  async listar(filtro: FiltroLogsSeguridad = {}): Promise<SecurityAuditLog[]> {
+    const limite = Math.min(Math.max(1, filtro.limite ?? 200), 500);
+    let query = supabase
+      .from(TABLAS.securityAuditLogs)
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(limite);
+
+    if (filtro.severidad) query = query.eq('severidad', filtro.severidad);
+    if (filtro.desdeISO) query = query.gte('created_at', filtro.desdeISO);
+
+    const res = await query;
+    lanzarSiError('No se pudo consultar la bitácora de seguridad (security_audit_logs)', res);
+    return (res.data ?? []) as SecurityAuditLog[];
+  }
+
+  async contarPorSeveridad(desdeISO: string): Promise<Record<SeveridadSeguridad, number>> {
+    const res = await supabase
+      .from(TABLAS.securityAuditLogs)
+      .select('severidad')
+      .gte('created_at', desdeISO)
+      .limit(5000);
+    lanzarSiError('No se pudo contar los eventos de seguridad (security_audit_logs)', res);
+
+    const conteo: Record<SeveridadSeguridad, number> = { CRITICAL: 0, WARNING: 0, INFO: 0 };
+    for (const fila of (res.data ?? []) as { severidad: unknown }[]) {
+      const sev = normalizarSeveridad(fila.severidad);
+      if (sev) conteo[sev] += 1;
+    }
+    return conteo;
   }
 }
 
@@ -421,8 +533,10 @@ export class SupabaseHistorialSolicitudRepository implements IHistorialSolicitud
 
 export class SupabaseCambiosEnVivoGateway implements ICambiosEnVivoGateway {
   suscribir({ tablas, espacioId, onCambio, onEstado }: OpcionesSuscripcion): () => void {
+    // El filtro Realtime se arma con texto: sólo se acepta un UUID válido.
+    const espacioSeguro = espacioId && esUUIDValido(espacioId) ? espacioId : undefined;
     // Nombre único: evita colisiones al montar/desmontar pantallas (StrictMode, navegación).
-    const nombre = `vivo-${tablas.join('+')}-${espacioId ?? 'todos'}-${Math.random()
+    const nombre = `vivo-${tablas.join('+')}-${espacioSeguro ?? 'todos'}-${Math.random()
       .toString(36)
       .slice(2, 8)}`;
 
@@ -430,7 +544,7 @@ export class SupabaseCambiosEnVivoGateway implements ICambiosEnVivoGateway {
 
     for (const tabla of tablas) {
       const filtro =
-        tabla === 'solicitudes_reservas' && espacioId ? { filter: `espacio_id=eq.${espacioId}` } : {};
+        tabla === 'solicitudes_reservas' && espacioSeguro ? { filter: `espacio_id=eq.${espacioSeguro}` } : {};
       canal = canal.on(
         'postgres_changes',
         { event: '*', schema: 'public', table: tabla, ...filtro },
@@ -473,5 +587,6 @@ export const repositorios = {
   solicitudes: new SupabaseSolicitudReservaRepository(),
   documentos: new SupabaseDocumentoSolicitudRepository(),
   historial: new SupabaseHistorialSolicitudRepository(),
+  auditoria: new SupabaseSecurityAuditRepository(),
   cambiosEnVivo: new SupabaseCambiosEnVivoGateway(),
 } as const;

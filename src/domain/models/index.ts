@@ -308,3 +308,51 @@ export interface ReporteOcupacionDTO {
   bitacoraReciente: HistorialAuditoriaItem[];
 }
 
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Seguridad y Auditoría (Parche de Seguridad V1)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type SeveridadSeguridad = 'CRITICAL' | 'WARNING' | 'INFO';
+
+export const SEVERIDADES_SEGURIDAD: readonly SeveridadSeguridad[] = ['CRITICAL', 'WARNING', 'INFO'] as const;
+
+/** Eventos que la app registra desde el cliente (los triggers SQL registran otros). */
+export type EventoSeguridadCliente =
+  | 'LOGIN_ADMIN_EXITOSO'
+  | 'INTENTO_ACCESO_ADMIN_NO_AUTORIZADO'
+  | 'INTENTO_ACCESO_RUTA_ADMIN'
+  | 'BLOQUEO_FUERZA_BRUTA_LOGIN'
+  | 'ARCHIVO_RECHAZADO_SEGURIDAD';
+
+/** Tabla `public.security_audit_logs` (sólo lectura para administradores por RLS). */
+export interface SecurityAuditLog {
+  id: UUID;
+  created_at: ISODateTime;
+  /** Ej. `INTENTO_ESCALADA_ROL`, `RATE_LIMIT_SOLICITUDES`, `DICTAMEN_ADMIN_APROBADA`. */
+  evento: string;
+  severidad: SeveridadSeguridad | string;
+  usuario_id: UUID | null;
+  detalle: Record<string, unknown> | string | null;
+  tabla_afectada: string | null;
+}
+
+export interface NuevoSecurityAuditLog {
+  evento: EventoSeguridadCliente;
+  severidad: SeveridadSeguridad;
+  usuario_id: UUID | null;
+  detalle?: Record<string, unknown> | null;
+  tabla_afectada?: string | null;
+}
+
+/** Log enriquecido con el perfil del usuario involucrado (si se pudo resolver). */
+export interface SecurityAuditLogItem extends SecurityAuditLog {
+  usuario: Pick<PerfilUsuario, 'id' | 'nombre_completo' | 'correo' | 'rol'> | null;
+}
+
+export interface ResumenSeguridad24h {
+  critical: number;
+  warning: number;
+  info: number;
+  total: number;
+}
