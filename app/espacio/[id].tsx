@@ -9,7 +9,7 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { ActivityIndicator, Button, IconButton, Snackbar, Text } from 'react-native-paper';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -24,6 +24,7 @@ import {
 import { BrushTitle } from '@/presentation/components/common/BrushTitle';
 import { ErrorPanel } from '@/presentation/components/common/ErrorPanel';
 import { EstadoVivoBadge } from '@/presentation/components/common/EstadoVivoBadge';
+import { EspacioImage } from '@/presentation/components/common/EspacioImage';
 import { CalendarioMatriz } from '@/presentation/components/espacio/CalendarioMatriz';
 import { DateStrip } from '@/presentation/components/espacio/DateStrip';
 import { useAuth } from '@/presentation/context/AuthContext';
@@ -73,6 +74,8 @@ export default function EspacioDetalleScreen() {
   const espacioIdValido = normalizarUUID(id);
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { width: anchoVentana } = useWindowDimensions();
+  const esWeb = anchoVentana >= 768;
   const { user, perfil, isLoading: authCargando } = useAuth();
   const rol = perfil?.rol ?? null;
 
@@ -263,6 +266,18 @@ export default function EspacioDetalleScreen() {
 
           {mostrarContenido && espacio ? (
             <>
+              {/* ── Hero fotográfico ──────────────────────────────────────── */}
+              <EspacioImage
+                uri={obtenerImagenesEspacio(espacio)[0] ?? espacio.imagen_url}
+                codigoEspacio={espacio.codigo_espacio}
+                isLocked={false}
+                style={[
+                  styles.hero,
+                  { height: esWeb ? 280 : 220 },
+                  getTerracottaShadow({ border: 'structural' }),
+                ]}
+              />
+
               {/* ── Ficha técnica ─────────────────────────────────────────── */}
               <View style={[styles.ficha, getTerracottaShadow({ border: 'structural' })]}>
                 <View style={styles.fichaTop}>
@@ -530,6 +545,13 @@ export default function EspacioDetalleScreen() {
 }
 
 const styles = StyleSheet.create({
+  hero: {
+    width: '100%',
+    borderRadius: radius.lg,
+    borderWidth: 1.5,
+    borderColor: cictatColors.carbon,
+    overflow: 'hidden',
+  },
   safe: { flex: 1, backgroundColor: cictatColors.background },
   flex: { flex: 1 },
   content: {

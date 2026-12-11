@@ -6,9 +6,10 @@ import React from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from 'react-native-paper';
 
-import type { Espacio } from '@/domain/models';
+import { obtenerImagenesEspacio, type Espacio } from '@/domain/models';
 import { cictatColors, getTerracottaShadow, radius, spacing } from '../../theme/cictatTheme';
-import { BadgeEstadoEspacio, BadgeExclusivo } from './Badges';
+import { EspacioImage } from '../common/EspacioImage';
+import { BadgeEstadoEspacio } from './Badges';
 
 export interface EspacioCardProps {
   espacio: Espacio;
@@ -38,6 +39,37 @@ export const EspacioCard: React.FC<EspacioCardProps> = ({ espacio, bloqueadoPara
         !activo && styles.inactiva,
       ]}
     >
+      {/* Banner fotográfico con badges superpuestos */}
+      <EspacioImage
+        uri={obtenerImagenesEspacio(espacio)[0] ?? espacio.imagen_url}
+        codigoEspacio={espacio.codigo_espacio}
+        isLocked={espacio.exclusivo_alumnos_posgrado && bloqueadoParaUsuario}
+        style={styles.imagen}
+      >
+        <View style={styles.overlayIzq} pointerEvents="none">
+          <BadgeEstadoEspacio activo={activo} />
+        </View>
+        {espacio.exclusivo_alumnos_posgrado ? (
+          <View style={styles.overlayDer} pointerEvents="none">
+            <View
+              style={[styles.badgeAcceso, !bloqueadoParaUsuario && styles.badgeAccesoAbierto]}
+              accessibilityLabel={
+                bloqueadoParaUsuario ? 'Exclusivo para posgrado' : 'Acceso posgrado habilitado'
+              }
+            >
+              <MaterialCommunityIcons
+                name={bloqueadoParaUsuario ? 'lock' : 'lock-open-variant'}
+                size={13}
+                color={cictatColors.carbon}
+              />
+              <Text variant="labelMedium" style={styles.badgeAccesoTexto}>
+                {bloqueadoParaUsuario ? 'Exclusivo Posgrado' : 'Acceso Posgrado'}
+              </Text>
+            </View>
+          </View>
+        ) : null}
+      </EspacioImage>
+
       <View style={styles.cuerpo}>
         <View style={styles.filaSuperior}>
           <View style={styles.codigo}>
@@ -45,7 +77,6 @@ export const EspacioCard: React.FC<EspacioCardProps> = ({ espacio, bloqueadoPara
               {espacio.codigo_espacio}
             </Text>
           </View>
-          <BadgeEstadoEspacio activo={activo} />
         </View>
 
         <Text variant="titleLarge" style={styles.nombre}>
@@ -63,10 +94,6 @@ export const EspacioCard: React.FC<EspacioCardProps> = ({ espacio, bloqueadoPara
             {etiquetaTipo(espacio)}
           </Text>
         </View>
-
-        {espacio.exclusivo_alumnos_posgrado ? (
-          <BadgeExclusivo desbloqueado={!bloqueadoParaUsuario} />
-        ) : null}
 
         {espacio.equipamiento_incluido ? (
           <View style={styles.equipo}>
@@ -115,7 +142,31 @@ const styles = StyleSheet.create({
   },
   pressed: { transform: [{ scale: 0.99 }], backgroundColor: cictatColors.surface },
   inactiva: { opacity: 0.7 },
-  imagen: { width: '100%', height: 140, backgroundColor: cictatColors.surface },
+  imagen: {
+    width: '100%',
+    height: 170,
+    borderTopLeftRadius: radius.lg,
+    borderTopRightRadius: radius.lg,
+    overflow: 'hidden',
+    backgroundColor: cictatColors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: cictatColors.carbon,
+  },
+  overlayIzq: { position: 'absolute', top: spacing.sm, left: spacing.sm },
+  overlayDer: { position: 'absolute', top: spacing.sm, right: spacing.sm },
+  badgeAcceso: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs + 1,
+    backgroundColor: cictatColors.ochre,
+    borderColor: cictatColors.carbon,
+    borderWidth: 1.5,
+    borderRadius: radius.pill,
+    paddingVertical: spacing.xs,
+    paddingHorizontal: spacing.sm + 2,
+  },
+  badgeAccesoAbierto: { backgroundColor: cictatColors.surfaceElevated },
+  badgeAccesoTexto: { color: cictatColors.carbon, fontWeight: '800' },
   cuerpo: { padding: spacing.lg, gap: spacing.md },
   filaSuperior: {
     flexDirection: 'row',

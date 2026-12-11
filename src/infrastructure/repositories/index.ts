@@ -207,11 +207,15 @@ export class SupabaseAutenticacionGateway implements IAutenticacionGateway {
 // Espacios
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** Columnas reales de `public.espacios` (incluye `imagen_url` para el banner fotográfico). */
+const COLUMNAS_ESPACIO =
+  'id,codigo_espacio,nombre,tipo_espacio,capacidad,equipamiento_incluido,reglamento,exclusivo_alumnos_posgrado,imagen_url,esta_activo,created_at,updated_at';
+
 export class SupabaseEspacioRepository implements IEspacioRepository {
   async listarCatalogo(): Promise<Espacio[]> {
     const res = await supabase
       .from(TABLAS.espacios)
-      .select('*')
+      .select(COLUMNAS_ESPACIO)
       .order('codigo_espacio', { ascending: true });
     lanzarSiError('No se pudo consultar el catálogo (espacios)', res);
     return (res.data ?? []) as Espacio[];
@@ -219,7 +223,7 @@ export class SupabaseEspacioRepository implements IEspacioRepository {
 
   async obtenerPorId(id: UUID): Promise<Espacio | null> {
     if (!esUUIDValido(id)) return null;
-    const res = await supabase.from(TABLAS.espacios).select('*').eq('id', id).maybeSingle();
+    const res = await supabase.from(TABLAS.espacios).select(COLUMNAS_ESPACIO).eq('id', id).maybeSingle();
     lanzarSiError('No se pudo consultar el espacio (espacios)', res);
     return (res.data as Espacio | null) ?? null;
   }

@@ -22,6 +22,7 @@ import {
 import { sanitizeInputONull, sanitizarUrlImagen } from '@/application/security/sanitizer';
 import { obtenerImagenesEspacio, type Espacio, type UUID } from '@/domain/models';
 import { BadgeEstadoEspacio, BadgeExclusivo } from '../catalogo/Badges';
+import { EspacioImage } from '../common/EspacioImage';
 import {
   cictatColors,
   getTerracottaShadow,
@@ -94,7 +95,6 @@ export const GestionEspaciosView: React.FC<GestionEspaciosViewProps> = ({
       equipamiento_incluido: sanitizeInputONull(equipamientoTxt, 1000),
       reglamento: sanitizeInputONull(reglamentoTxt, 1000),
       imagen_url: imgsLimpias.length > 0 ? imgsLimpias.join('||') : null,
-      imagenes: imgsLimpias,
     });
     if (ok) {
       setEditando(null);
@@ -146,18 +146,28 @@ export const GestionEspaciosView: React.FC<GestionEspaciosViewProps> = ({
                 !esp.esta_activo && styles.cardMantenimiento,
               ]}
             >
-              <View style={styles.cardTop}>
-                <View style={styles.codigoTag}>
-                  <Text variant="labelMedium" style={styles.codigoTexto}>
-                    {esp.codigo_espacio}
+              <View style={styles.filaIdentidad}>
+                <EspacioImage
+                  uri={obtenerImagenesEspacio(esp)[0] ?? esp.imagen_url}
+                  codigoEspacio={esp.codigo_espacio}
+                  style={styles.miniatura}
+                  compact
+                />
+                <View style={styles.identidadTextos}>
+                  <View style={styles.cardTop}>
+                    <View style={styles.codigoTag}>
+                      <Text variant="labelMedium" style={styles.codigoTexto}>
+                        {esp.codigo_espacio}
+                      </Text>
+                    </View>
+                    <BadgeEstadoEspacio activo={esp.esta_activo} />
+                  </View>
+
+                  <Text variant="titleLarge" style={styles.espNombre}>
+                    {esp.nombre}
                   </Text>
                 </View>
-                <BadgeEstadoEspacio activo={esp.esta_activo} />
               </View>
-
-              <Text variant="titleLarge" style={styles.espNombre}>
-                {esp.nombre}
-              </Text>
 
               <View style={styles.metaRow}>
                 <MaterialCommunityIcons
@@ -285,6 +295,43 @@ export const GestionEspaciosView: React.FC<GestionEspaciosViewProps> = ({
                 numberOfLines={3}
                 style={styles.input}
               />
+
+              {/* URL de Imagen principal (opcional): foto subida al bucket público `espacios-fotos` */}
+              <View>
+                <TextInput
+                  mode="outlined"
+                  label="URL de Imagen (opcional)"
+                  placeholder="https://…supabase.co/storage/v1/object/public/espacios-fotos/sala-1.jpg"
+                  value={imagenes[0] ?? ''}
+                  onChangeText={(v) => {
+                    const copia = [...imagenes];
+                    copia[0] = v;
+                    setImagenes(copia);
+                  }}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="url"
+                  error={!!(imagenes[0] ?? '').trim() && !sanitizarUrlImagen(imagenes[0])}
+                  left={<TextInput.Icon icon="image-outline" />}
+                  style={styles.input}
+                />
+                {(imagenes[0] ?? '').trim() && !sanitizarUrlImagen(imagenes[0]) ? (
+                  <HelperText type="error" visible padding="none">
+                    Ingresa una URL válida que empiece con https://
+                  </HelperText>
+                ) : (
+                  <HelperText type="info" visible padding="none">
+                    Si subes una foto nueva a Storage, pega aquí su URL pública.
+                  </HelperText>
+                )}
+                {sanitizarUrlImagen(imagenes[0]) ? (
+                  <EspacioImage
+                    uri={imagenes[0]}
+                    codigoEspacio={editando?.codigo_espacio ?? ''}
+                    style={styles.previewUrl}
+                  />
+                ) : null}
+              </View>
 
               {/* Apartado para subir hasta 3 fotografías del espacio */}
               <View style={styles.seccionFotos}>
@@ -433,6 +480,22 @@ const styles = StyleSheet.create({
   },
   cardMantenimiento: {
     backgroundColor: cictatColors.surface,
+  },
+  filaIdentidad: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  identidadTextos: { flex: 1, gap: spacing.xs + 2 },
+  miniatura: {
+    width: 72,
+    height: 72,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: cictatColors.carbon,
+  },
+  previewUrl: {
+    height: 140,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: cictatColors.carbon,
+    marginTop: spacing.xs,
   },
   cardTop: {
     flexDirection: 'row',
