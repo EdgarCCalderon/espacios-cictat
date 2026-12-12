@@ -1,6 +1,7 @@
 /**
  * <DateStrip /> — Selector de fecha: flechas ‹ › + tira horizontal de días.
  * Sin dependencias nativas extra (funciona igual en iOS, Android y Web).
+ * Deshabilita sábados y domingos por defecto (días no laborales CICTAT).
  */
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import React, { useEffect, useRef } from 'react';
@@ -13,6 +14,7 @@ import {
   VENTANA_FIN_MIN,
   cumpleAnticipacion,
   desdeFechaISO,
+  esFinDeSemana,
   formatearFechaLarga,
   nombreDia,
   nombreMes,
@@ -27,9 +29,17 @@ export interface DateStripProps {
   seleccionado: ISODate;
   hoyISO: ISODate;
   onChange: (fecha: ISODate) => void;
+  /** Cuando es `true` (por defecto), sábado y domingo se muestran deshabilitados y se saltan al navegar. */
+  deshabilitarFinesDeSemana?: boolean;
 }
 
-export const DateStrip: React.FC<DateStripProps> = ({ dias, seleccionado, hoyISO, onChange }) => {
+export const DateStrip: React.FC<DateStripProps> = ({
+  dias,
+  seleccionado,
+  hoyISO,
+  onChange,
+  deshabilitarFinesDeSemana = true,
+}) => {
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const indice = dias.indexOf(seleccionado);
 
@@ -38,10 +48,18 @@ export const DateStrip: React.FC<DateStripProps> = ({ dias, seleccionado, hoyISO
     scrollRef.current?.scrollTo({ x: Math.max(0, indice * (ANCHO + GAP) - 60), animated: true });
   }, [indice]);
 
-  const ir = (delta: number) => {
-    const destino = dias[indice + delta];
-    if (destino) onChange(destino);
+  const buscarIndiceDestino = (desde: number, delta: -1 | 1): number => {
+    if (desde < 0) return -1;
+    let i = desde + delta;
+    while (i >= 0 && i < dias.length) {
+      if (!deshabilitarFinesDeSemana || !esFinDeSemana(dias[i])) return i;
+      i += delta;
+    }
+    return -1;
   };
+
+  const indiceAnterior = buscarIndiceDestino(indice, -1);
+  const indiceSiguiente = buscarIndiceDestino(indice, 1);
 
   const ahora = new Date();
 
@@ -51,9 +69,11 @@ export const DateStrip: React.FC<DateStripProps> = ({ dias, seleccionado, hoyISO
         <IconButton
           icon="chevron-left"
           size={22}
-          disabled={indice <= 0}
-          onPress={() => ir(-1)}
-          accessibilityLabel="Día anterior"
+          disabled={indiceAnterior < 0}
+          onPress={() => {
+            if (indiceAnterior >= 0) onChange(dias[indiceAnterior]);
+          }}
+          accessibilityLabel="Día hábil anterior"
           iconColor={cictatColors.carbon}
         />
         <View style={styles.fechaWrap}>
@@ -65,9 +85,11 @@ export const DateStrip: React.FC<DateStripProps> = ({ dias, seleccionado, hoyISO
         <IconButton
           icon="chevron-right"
           size={22}
-          disabled={indice < 0 || indice >= dias.length - 1}
-          onPress={() => ir(1)}
-          accessibilityLabel="Día siguiente"
+          disabled={indiceSiguiente < 0}
+          onPress={() => {
+            if (indiceSiguiente >= 0) onChange(dias[indiceSiguiente]);
+          }}
+          accessibilityLabel="Siguiente día hábil"
           iconColor={cictatColors.carbon}
         />
       </View>
@@ -79,32 +101,74 @@ export const DateStrip: React.FC<DateStripProps> = ({ dias, seleccionado, hoyISO
         contentContainerStyle={styles.tira}
       >
         {dias.map((iso, i) => {
-          const activo = iso === seleccionado;
+          const finDeSemana = esFinDeSemana(iso);
+          const deshabilitado = deshabilitarFinesDeSemana && finDeSemana;
+          const activo = iso === seleccionado && !deshabilitado;
           const esHoy = iso === hoyISO;
-          const reservable = cumpleAnticipacion(iso, VENTANA_FIN_MIN - DURACION_BLOQUE_MIN, ahora);
+          const reservable =
+            !deshabilitado && cumpleAnticipacion(iso, VENTANA_FIN_MIN - DURACION_BLOQUE_MIN, ahora);
           const dia = desdeFechaISO(iso).getDate();
           const mostrarMes = i === 0 || dia === 1;
           return (
             <Pressable
               key={iso}
-              onPress={() => onChange(iso)}
+              disabled={deshabilitado}
+              onPress={() => {
+                if (!deshabilitado) onChange(iso);
+              }}
               accessibilityRole="button"
-              accessibilityState={{ selected: activo }}
-              accessibilityLabel={formatearFechaLarga(iso) + (esHoy ? ', hoy' : '')}
+              accessibilityState={{ selected: activo, disabled: deshabilitado }}
+              accessibilityLabel={
+                formatearFechaLarga(iso) +
+                (esHoy ? ', hoy' : '') +
+                (deshabilitado ? ', fin de semana no laboral' : '')
+              }
               style={[
                 styles.pill,
-                activo ? styles.pillActivo : styles.pillInactivo,
-                !reservable && !activo && styles.pillMuted,
+                deshabilitado
+                  ? styles.pillNoLaboral
+                  : activo
+                    ? styles.pillActivo
+                    : styles.pillInactivo,
+                !deshabilitado && !reservable && !activo && styles.pillMuted,
               ]}
             >
-              <Text variant="labelSmall" style={[styles.dow, activo && styles.textoActivo]}>
+              <Text
+                variant="labelSmall"
+                style={[
+                  styles.dow,
+                  activo && styles.textoActivo,
+                  deshabilitado && styles.textoNoLaboral,
+                ]}
+              >
                 {nombreDia(iso, true).toUpperCase()}
               </Text>
-              <Text variant="titleLarge" style={[styles.num, activo && styles.textoActivo]}>
+              <Text
+                variant="titleLarge"
+                style={[
+                  styles.num,
+                  activo && styles.textoActivo,
+                  deshabilitado && styles.textoNoLaboral,
+                ]}
+              >
                 {dia}
               </Text>
-              <Text variant="labelSmall" style={[styles.mes, activo && styles.textoActivo]}>
-                {esHoy ? 'HOY' : mostrarMes ? nombreMes(iso, true).toUpperCase() : ' '}
+              <Text
+                variant="labelSmall"
+                style={[
+                  styles.mes,
+                  activo && styles.textoActivo,
+                  deshabilitado && styles.etiquetaNoLaboral,
+                ]}
+                numberOfLines={1}
+              >
+                {deshabilitado
+                  ? 'NO LAB'
+                  : esHoy
+                    ? 'HOY'
+                    : mostrarMes
+                      ? nombreMes(iso, true).toUpperCase()
+                      : ' '}
               </Text>
             </Pressable>
           );
@@ -131,10 +195,18 @@ const styles = StyleSheet.create({
   pillInactivo: { backgroundColor: cictatColors.surfaceElevated },
   pillActivo: { backgroundColor: cictatColors.verde1 },
   pillMuted: { opacity: 0.5, borderStyle: 'dashed' },
+  pillNoLaboral: {
+    backgroundColor: cictatColors.surface,
+    borderColor: cictatColors.borderSoft,
+    borderStyle: 'dashed',
+    opacity: 0.55,
+  },
   dow: { color: cictatColors.textSecondary, fontWeight: '700', letterSpacing: 0.6 },
   num: { color: cictatColors.carbon, fontWeight: '800' },
   mes: { color: cictatColors.verde2, fontWeight: '800', letterSpacing: 0.6 },
   textoActivo: { color: '#FFFFFF' },
+  textoNoLaboral: { color: cictatColors.textSecondary },
+  etiquetaNoLaboral: { color: cictatColors.textSecondary, fontSize: 9, fontWeight: '800', letterSpacing: 0.3 },
 });
 
 export default DateStrip;

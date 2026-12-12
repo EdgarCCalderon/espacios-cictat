@@ -59,7 +59,13 @@ export interface BandejaSolicitudesViewProps {
     motivo?: string,
   ) => Promise<boolean>;
   onObtenerUrlDocumento: (documento: DocumentoSolicitud) => Promise<string | null>;
+  /** Generador de solicitudes de prueba; sólo se muestra con EXPO_PUBLIC_ENABLE_DEMO=true. */
+  onGenerarDemo?: () => Promise<boolean>;
+  generandoDemo?: boolean;
 }
+
+/** Se evalúa en el bundle: `false` por defecto; se reactiva con EXPO_PUBLIC_ENABLE_DEMO=true en `.env`. */
+const MOSTRAR_BOTON_DEMO = process.env.EXPO_PUBLIC_ENABLE_DEMO === 'true';
 
 const ETIQUETA_TIPO_DOC: Record<TipoDocumento, string> = {
   credencial_posgrado: 'Credencial Posgrado',
@@ -83,6 +89,8 @@ export const BandejaSolicitudesView: React.FC<BandejaSolicitudesViewProps> = ({
   procesandoId,
   onDictaminar,
   onObtenerUrlDocumento,
+  onGenerarDemo,
+  generandoDemo = false,
 }) => {
   // Modal de motivo para rechazar / cancelar
   const [modalDictamen, setModalDictamen] = useState<{
@@ -206,6 +214,22 @@ export const BandejaSolicitudesView: React.FC<BandejaSolicitudesViewProps> = ({
             Revisa y gestiona las solicitudes de salas y cubículos. Al aprobar una reserva se asigna automáticamente una hora de limpieza posterior para el espacio.
           </Text>
         </View>
+
+        {/* Sólo visible con EXPO_PUBLIC_ENABLE_DEMO=true en .env (oculto por defecto en producción) */}
+        {MOSTRAR_BOTON_DEMO && onGenerarDemo ? (
+          <Button
+            mode="outlined"
+            icon="flash"
+            loading={generandoDemo}
+            disabled={generandoDemo}
+            onPress={() => void onGenerarDemo()}
+            textColor={cictatColors.carbon}
+            style={styles.botonDemo}
+            labelStyle={styles.botonDemoLabel}
+          >
+            Generar Solicitudes Demo (Probar Colisión)
+          </Button>
+        ) : null}
       </View>
 
       {/* Banner de alerta si existen colisiones pendientes */}

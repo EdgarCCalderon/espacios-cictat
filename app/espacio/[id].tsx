@@ -15,7 +15,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { esFechaISOValida, normalizarUUID } from '@/application/security/sanitizer';
 import { obtenerImagenesEspacio } from '@/domain/models';
-import { formatearFechaLarga, puedeAccederAEspacio } from '@/domain/usecases';
+import { esFinDeSemana, formatearFechaLarga, puedeAccederAEspacio, siguienteDiaHabil } from '@/domain/usecases';
 import { BadgeEstadoEspacio, BadgeExclusivo } from '@/presentation/components/catalogo/Badges';
 import {
   LoginRequeridoDialog,
@@ -88,7 +88,12 @@ export default function EspacioDetalleScreen() {
 
   React.useEffect(() => {
     if (esFechaISOValida(fechaParam)) {
-      setFechaISO(fechaParam);
+      if (esFinDeSemana(fechaParam)) {
+        setFechaISO(siguienteDiaHabil(fechaParam));
+        setSnack('Sábados y domingos son días no laborales. Se mostró el siguiente día hábil.');
+      } else {
+        setFechaISO(fechaParam);
+      }
     }
   }, [fechaParam, setFechaISO]);
 
@@ -129,6 +134,10 @@ export default function EspacioDetalleScreen() {
       });
       return;
     }
+    if (c.esFechaFinDeSemana) {
+      setSnack('Los sábados y domingos son días no laborales. Selecciona una fecha de lunes a viernes.');
+      return;
+    }
     if (!c.hayBloquesReservables) {
       setSnack('Este día ya no cumple las 24 horas de anticipación. Elige otra fecha.');
       return;
@@ -147,7 +156,7 @@ export default function EspacioDetalleScreen() {
           : {}),
       },
     });
-  }, [c.fechaISO, c.hayBloquesReservables, c.resumenSeleccion, espacio?.id, espacioIdValido, router, user]);
+  }, [c.esFechaFinDeSemana, c.fechaISO, c.hayBloquesReservables, c.resumenSeleccion, espacio?.id, espacioIdValido, router, user]);
 
   // ── Barra superior ──────────────────────────────────────────────────────────
   const topBar = (
@@ -407,7 +416,7 @@ export default function EspacioDetalleScreen() {
                     </Text>
                     <Aviso
                       icono="information-outline"
-                      texto="Las reservas requieren mínimo 24 horas de anticipación."
+                      texto="Las reservas están disponibles de lunes a viernes (08:00 a 15:00 hrs) con mínimo 24 horas de anticipación."
                     />
                     <DateStrip
                       dias={c.dias}
@@ -415,7 +424,13 @@ export default function EspacioDetalleScreen() {
                       hoyISO={c.hoyISO}
                       onChange={c.setFechaISO}
                     />
-                    {!c.hayBloquesReservables ? (
+                    {c.esFechaFinDeSemana ? (
+                      <Aviso
+                        icono="calendar-remove"
+                        tono="alerta"
+                        texto="Los sábados y domingos son días no laborales. Selecciona una fecha de lunes a viernes."
+                      />
+                    ) : !c.hayBloquesReservables ? (
                       <Aviso
                         icono="clock-alert-outline"
                         tono="alerta"

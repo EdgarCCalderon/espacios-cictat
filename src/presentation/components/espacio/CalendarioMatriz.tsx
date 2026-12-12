@@ -115,15 +115,22 @@ const BloqueRow: React.FC<{
   const { titulo } = textosDe(bloque, seleccionado);
   let { sub } = textosDe(bloque, seleccionado);
 
-  // Bloques que aún serían reservables salvo por la regla de 24 h.
+  // Bloques deshabilitados por día no laboral (fin de semana) o falta de anticipación (24 h).
+  const esNoLaboral = !bloque.esDiaHabil && (bloque.estado === 'libre' || bloque.estado === 'pendiente');
   const sinAnticipacion =
+    !esNoLaboral &&
     bloque.dentroDeVentana &&
     !bloque.anticipacionSuficiente &&
     (bloque.estado === 'libre' || bloque.estado === 'pendiente');
-  if (sinAnticipacion) sub = 'Requiere 24 h de anticipación';
+  if (esNoLaboral) sub = 'Día no laboral (lunes a viernes)';
+  else if (sinAnticipacion) sub = 'Requiere 24 h de anticipación';
 
-  const icono: IconName = sinAnticipacion ? 'clock-alert-outline' : ap.icono;
-  const apagado = sinAnticipacion;
+  const icono: IconName = esNoLaboral
+    ? 'calendar-remove-outline'
+    : sinAnticipacion
+      ? 'clock-alert-outline'
+      : ap.icono;
+  const apagado = esNoLaboral || sinAnticipacion;
 
   return (
     <View style={styles.fila}>

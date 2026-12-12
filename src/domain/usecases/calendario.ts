@@ -6,6 +6,7 @@
  * el estado de cada bloque.
  *
  * Reglas de negocio:
+ *  - Días hábiles: únicamente de lunes a viernes (sábado y domingo son no laborales).
  *  - `aprobada`  → bloquea [hora_inicio, hora_fin) como OCUPADO y
  *                  [hora_fin, hora_fin_limpieza) como LIMPIEZA (por defecto +1 h).
  *  - `pendiente` → NO bloquea: se pueden enviar nuevas solicitudes sobre ese
@@ -41,6 +42,8 @@ export interface BloqueHorario {
   dentroDeVentana: boolean;
   /** `false` si el bloque inicia en menos de 24 h. */
   anticipacionSuficiente: boolean;
+  /** `false` si la fecha cae en sábado o domingo (días no laborales). */
+  esDiaHabil: boolean;
   /** Se puede elegir como parte de una nueva solicitud. */
   seleccionable: boolean;
 }
@@ -91,6 +94,42 @@ export const sumarDias = (iso: ISODate, dias: number): ISODate => {
   d.setDate(d.getDate() + dias);
   return aFechaISOLocal(d);
 };
+
+/** `true` si la fecha cae en sábado (6) o domingo (0). */
+export const esFinDeSemana = (iso: ISODate): boolean => {
+  const dia = desdeFechaISO(iso).getDay();
+  return dia === 0 || dia === 6;
+};
+
+/** `true` si la fecha es día laboral (lunes a viernes). */
+export const esDiaHabil = (iso: ISODate): boolean => !esFinDeSemana(iso);
+
+/** Si `iso` es hábil lo devuelve; si es sábado o domingo salta al lunes siguiente. */
+export const siguienteDiaHabil = (iso: ISODate): ISODate => {
+  const d = desdeFechaISO(iso);
+  while (d.getDay() === 0 || d.getDay() === 6) {
+    d.setDate(d.getDate() + 1);
+  }
+  return aFechaISOLocal(d);
+};
+
+/** Avanza o retrocede `diasHabiles` saltando sábados y domingos. */
+export const sumarDiasHabiles = (iso: ISODate, diasHabiles: number): ISODate => {
+  const d = desdeFechaISO(iso);
+  if (diasHabiles === 0) return siguienteDiaHabil(iso);
+  const paso = diasHabiles > 0 ? 1 : -1;
+  let restantes = Math.abs(diasHabiles);
+  while (restantes > 0) {
+    d.setDate(d.getDate() + paso);
+    const dow = d.getDay();
+    if (dow !== 0 && dow !== 6) restantes -= 1;
+  }
+  return aFechaISOLocal(d);
+};
+
+/** Primer día laboral reservable (desde mañana; si cae en fin de semana, salta al lunes). */
+export const primerDiaHabilReservable = (ahora: Date = new Date()): ISODate =>
+  siguienteDiaHabil(sumarDias(aFechaISOLocal(ahora), 1));
 
 const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 const MESES = [
@@ -164,6 +203,8 @@ export const construirMatrizHoraria = (
   }
   finVisible = Math.min(finVisible, 24 * 60);
 
+  const diaHabil = esDiaHabil(fechaISO);
+
   const bloques: BloqueHorario[] = [];
   for (let ini = VENTANA_INICIO_MIN, i = 0; ini < finVisible; ini += DURACION_BLOQUE_MIN, i++) {
     const fin = ini + DURACION_BLOQUE_MIN;
@@ -192,8 +233,9 @@ export const construirMatrizHoraria = (
       pendientes: numPendientes,
       dentroDeVentana,
       anticipacionSuficiente,
+      esDiaHabil: diaHabil,
       seleccionable:
-        dentroDeVentana && anticipacionSuficiente && (estado === 'libre' || estado === 'pendiente'),
+        diaHabil && dentroDeVentana && anticipacionSuficiente && (estado === 'libre' || estado === 'pendiente'),
     });
   }
   return bloques;

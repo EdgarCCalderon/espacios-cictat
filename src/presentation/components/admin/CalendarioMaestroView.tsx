@@ -16,7 +16,9 @@ import {
   construirMatrizHoraria,
   formatearFechaLarga,
   formatearFolioCorto,
+  primerDiaHabilReservable,
   sumarDias,
+  sumarDiasHabiles,
   type EstadoBloque,
 } from '@/domain/usecases';
 import { DateStrip } from '../espacio/DateStrip';
@@ -76,7 +78,7 @@ export const CalendarioMaestroView: React.FC<CalendarioMaestroViewProps> = ({
         <View style={styles.headerTop}>
           <View style={styles.headerTextos}>
             <Text variant="titleMedium" style={styles.titulo}>
-              Monitor Maestro de Ocupación Diaria (08:00 – 15:00 hrs)
+              Monitor Maestro de Ocupación Diaria (Lun–Vie · 08:00 – 15:00 hrs)
             </Text>
             <Text variant="bodySmall" style={styles.subtitulo}>
               {formatearFechaLarga(fechaISO)} ({fechaISO}) · Vista simultánea de Salas 1-6 y
@@ -89,7 +91,7 @@ export const CalendarioMaestroView: React.FC<CalendarioMaestroViewProps> = ({
               mode="outlined"
               compact
               icon="chevron-left"
-              onPress={() => onChangeFecha(sumarDias(fechaISO, -1))}
+              onPress={() => onChangeFecha(sumarDiasHabiles(fechaISO, -1))}
               textColor={cictatColors.carbon}
             >
               Anterior
@@ -97,17 +99,17 @@ export const CalendarioMaestroView: React.FC<CalendarioMaestroViewProps> = ({
             <Button
               mode="outlined"
               compact
-              onPress={() => onChangeFecha(sumarDias(hoyISO, 1))}
+              onPress={() => onChangeFecha(primerDiaHabilReservable(new Date()))}
               textColor={cictatColors.terracotta}
             >
-              Mañana
+              Próx. hábil
             </Button>
             <Button
               mode="outlined"
               compact
               contentStyle={{ flexDirection: 'row-reverse' }}
               icon="chevron-right"
-              onPress={() => onChangeFecha(sumarDias(fechaISO, 1))}
+              onPress={() => onChangeFecha(sumarDiasHabiles(fechaISO, 1))}
               textColor={cictatColors.carbon}
             >
               Siguiente

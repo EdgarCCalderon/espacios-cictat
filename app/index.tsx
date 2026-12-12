@@ -251,7 +251,7 @@ export default function CatalogoScreen() {
         )}
 
         <Text variant="bodySmall" style={styles.pie}>
-          Las reservas requieren mínimo 24 horas de anticipación. Ventana operativa: 08:00 a 15:00 hrs.
+          Las reservas requieren mínimo 24 horas de anticipación. Ventana operativa: lunes a viernes de 08:00 a 15:00 hrs.
         </Text>
       </ScrollView>
 

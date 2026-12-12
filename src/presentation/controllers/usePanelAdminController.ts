@@ -17,7 +17,13 @@ import type {
   UUID,
 } from '@/domain/models';
 import type { EstadoEnVivo, ReferenciaDocumentoStorage } from '@/domain/repositories';
-import { aFechaISOLocal, sumarDias } from '@/domain/usecases/calendario';
+import {
+  aFechaISOLocal,
+  esFinDeSemana,
+  primerDiaHabilReservable,
+  siguienteDiaHabil,
+  sumarDias,
+} from '@/domain/usecases/calendario';
 import {
   errorInfoDesde,
   repositorios,
@@ -74,10 +80,15 @@ export const usePanelAdminController = () => {
     sumarDias(hoyISO, 15),
   );
 
-  // Fecha seleccionada en el Calendario Maestro (por defecto: hoy + 1 día)
-  const [fechaCalendarioMaestro, setFechaCalendarioMaestro] = useState<ISODate>(() =>
-    sumarDias(hoyISO, 1),
+  // Fecha seleccionada en el Calendario Maestro (por defecto: primer día hábil reservable, lun–vie)
+  const [fechaCalendarioMaestro, setFechaCalendarioMaestroState] = useState<ISODate>(() =>
+    primerDiaHabilReservable(new Date()),
   );
+  const setFechaCalendarioMaestro = useCallback((nuevaFecha: ISODate) => {
+    setFechaCalendarioMaestroState(
+      esFinDeSemana(nuevaFecha) ? siguienteDiaHabil(nuevaFecha) : nuevaFecha,
+    );
+  }, []);
 
   // Estados de carga / feedback
   const [cargando, setCargando] = useState(true);

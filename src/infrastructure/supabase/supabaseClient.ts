@@ -39,12 +39,6 @@ export const supabaseDiagnostico = {
         : 'vacía',
 };
 
-if (__DEV__ && !isServer) {
-  console.log('[Espacios CICTAT] Supabase inicializado:', {
-    configured: isSupabaseConfigured,
-    keyFormat: supabaseDiagnostico.keyFormat,
-  });
-}
 
 if (__DEV__ && !isSupabaseConfigured && !isServer) {
   console.warn(

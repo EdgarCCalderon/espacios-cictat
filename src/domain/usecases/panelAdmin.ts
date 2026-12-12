@@ -25,6 +25,7 @@ import {
   aFechaISOLocal,
   formatearMinutos,
   parseHoraAMinutos,
+  siguienteDiaHabil,
   sumarDias,
 } from './calendario';
 
@@ -288,6 +289,6 @@ export const construirReporteOcupacion = (params: {
 export const formatearFolioCorto = (id: UUID): string =>
   `#${id.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
 
-/** Fecha `mañana + 2 días` (hoy + 3 días) para cumplir holgadamente las >24h de anticipación. */
+/** Fecha `mañana + 2 días` (hoy + 3 días) ajustada a día hábil (lun–vie) para cumplir >24h. */
 export const obtenerFechaDemoValidada = (ahora: Date = new Date()): ISODate =>
-  sumarDias(aFechaISOLocal(ahora), 3);
+  siguienteDiaHabil(sumarDias(aFechaISOLocal(ahora), 3));

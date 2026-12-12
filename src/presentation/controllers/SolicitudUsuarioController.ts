@@ -25,6 +25,7 @@ import {
   sanitizeInput,
 } from '@/application/security/sanitizer';
 import { generadorFormatoPDFService } from '@/application/services/GeneradorFormatoPDFService';
+import { cumpleAnticipacion24Horas, esFinDeSemanaISO } from '@/application/utils/dateUtils';
 import type {
   DocumentoSolicitud,
   Espacio,
@@ -121,6 +122,15 @@ class SolicitudUsuarioController {
       return { ok: false, error: 'La fecha o el horario seleccionado no tiene un formato válido.' };
     }
 
+    // 1a. Regla: Días hábiles únicamente (lunes a viernes; fines de semana no laborales)
+    if (esFinDeSemanaISO(fechaISO)) {
+      return {
+        ok: false,
+        error:
+          'Los sábados y domingos son días no laborales en el CICTAT. Selecciona una fecha de lunes a viernes.',
+      };
+    }
+
     // 1. Regla: Espacio exclusivo para alumnos de posgrado
     if (espacio.exclusivo_alumnos_posgrado) {
       const rolesPermitidos: RolUsuario[] = ['estudiante_posgrado', 'administrador'];
@@ -144,11 +154,8 @@ class SolicitudUsuarioController {
       return { ok: false, error: 'La hora de finalización debe ser posterior a la hora de inicio.' };
     }
 
-    // 3. Regla: Anticipación mínima de 24 horas
-    const fechaHoraEvento = new Date(`${fechaISO}T${horaInicio}:00`);
-    const ahora = new Date();
-    const limite24h = new Date(ahora.getTime() + 24 * 60 * 60 * 1000);
-    if (fechaHoraEvento < limite24h) {
+    // 3. Regla: Anticipación mínima de 24 horas (hora local del dispositivo)
+    if (!cumpleAnticipacion24Horas(fechaISO, horaInicio)) {
       return {
         ok: false,
         error:

@@ -129,6 +129,8 @@ export default function PanelAdminScreen() {
             procesandoId={ctrl.procesandoId}
             onDictaminar={ctrl.dictaminarSolicitud}
             onObtenerUrlDocumento={ctrl.obtenerUrlDocumento}
+            onGenerarDemo={ctrl.generarDatosDemo}
+            generandoDemo={ctrl.generandoDemo}
           />
         );
       case 'calendario':

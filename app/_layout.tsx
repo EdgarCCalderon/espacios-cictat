@@ -17,7 +17,8 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <Head>
-        <title>Espacios CICTAT</title>
+        <title>Espacios CICTAT — DACyTI UJAT</title>
+        <meta name="theme-color" content="#FAF7F2" />
         <link rel="icon" type="image/png" href="/assets/favicon.png" />
       </Head>
       <PaperProvider

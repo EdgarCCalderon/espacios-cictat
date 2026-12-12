@@ -15,7 +15,7 @@
     "android": {
       "package": "mx.ujat.cictat.espacioscictat",
       "adaptiveIcon": {
-        "backgroundColor": "#1C8443",
+        "backgroundColor": "#FAF7F2",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -25,7 +25,11 @@
     "web": {
       "bundler": "metro",
       "output": "static",
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/favicon.png",
+      "name": "Espacios CICTAT — DACyTI UJAT",
+      "shortName": "Espacios CICTAT",
+      "themeColor": "#FAF7F2",
+      "backgroundColor": "#FAF7F2"
     },
     "plugins": [
       "expo-router",
@@ -33,6 +37,11 @@
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "backgroundColor": "#FAF7F2",
+      "resizeMode": "contain"
     }
   }
 }

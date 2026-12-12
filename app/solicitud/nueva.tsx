@@ -33,7 +33,8 @@ import {
 } from '@/application/security/sanitizer';
 import type { Espacio } from '@/domain/models';
 import { ETIQUETA_ROL } from '@/domain/models';
-import { formatearFechaLarga, sumarDias } from '@/domain/usecases/calendario';
+import { esFinDeSemanaISO, getNextBusinessDayISO } from '@/application/utils/dateUtils';
+import { formatearFechaLarga, siguienteDiaHabil } from '@/domain/usecases/calendario';
 import { repositorios } from '@/infrastructure/repositories';
 import { BrushTitle } from '@/presentation/components/common/BrushTitle';
 import { useAuth } from '@/presentation/context/AuthContext';
@@ -73,7 +74,11 @@ export default function NuevaSolicitudScreen() {
   const rawEspacioId = normalizarParametro(rawParams.espacioId);
   const paramEspacioId = normalizarUUID(rawEspacioId);
   const rawFecha = normalizarParametro(rawParams.fecha);
-  const paramFecha = esFechaISOValida(rawFecha) ? rawFecha : undefined;
+  const paramFecha = esFechaISOValida(rawFecha)
+    ? esFinDeSemanaISO(rawFecha)
+      ? siguienteDiaHabil(rawFecha)
+      : rawFecha
+    : undefined;
   const rawHoraInicio = normalizarParametro(rawParams.horaInicio);
   const paramHoraInicio =
     esHoraValida(rawHoraInicio) && HORAS_DISPONIBLES.includes(rawHoraInicio.slice(0, 5))
@@ -90,11 +95,10 @@ export default function NuevaSolicitudScreen() {
   const [espacioId, setEspacioId] = useState<string>(paramEspacioId ?? '');
   const [cargandoEspacio, setCargandoEspacio] = useState(true);
 
-  // Campos del formulario
-  const hoyISO = useMemo(() => new Date().toISOString().split('T')[0], []);
-  const mananaISO = useMemo(() => sumarDias(hoyISO, 1), [hoyISO]);
+  // Campos del formulario (siempre arranca en el siguiente día hábil, lunes a viernes)
+  const primerDiaHabilISO = useMemo(() => getNextBusinessDayISO(new Date(), 1), []);
 
-  const [fecha, setFecha] = useState<string>(paramFecha || mananaISO);
+  const [fecha, setFecha] = useState<string>(paramFecha || primerDiaHabilISO);
   const [horaInicio, setHoraInicio] = useState<string>(paramHoraInicio || '09:00');
   const [horaFin, setHoraFin] = useState<string>(paramHoraFin || '11:00');
   const [temaEvento, setTemaEvento] = useState<string>('');
@@ -205,6 +209,10 @@ export default function NuevaSolicitudScreen() {
     }
     if (!espacioSeleccionado) {
       setSnackError('Selecciona un espacio válido.');
+      return;
+    }
+    if (esFinDeSemanaISO(fecha)) {
+      setSnackError('Los sábados y domingos son días no laborales. Selecciona una fecha de lunes a viernes.');
       return;
     }
     const temaSanitizado = sanitizeInput(temaEvento, 500);
@@ -463,22 +471,29 @@ export default function NuevaSolicitudScreen() {
             {/* Fecha */}
             <View style={styles.bloqueForm}>
               <Text variant="labelMedium" style={styles.inputEtiqueta}>
-                FECHA DEL EVENTO (YYYY-MM-DD)
+                FECHA DEL EVENTO (YYYY-MM-DD · LUNES A VIERNES)
               </Text>
               <TextInput
                 mode="outlined"
                 value={fecha}
                 onChangeText={setFecha}
                 placeholder="2026-11-20"
+                error={esFinDeSemanaISO(fecha)}
                 style={styles.textInput}
                 outlineColor={cictatColors.borderSoft}
                 activeOutlineColor={cictatColors.terracotta}
                 textColor={cictatColors.carbon}
                 left={<TextInput.Icon icon="calendar" color={cictatColors.textSecondary} />}
               />
-              <HelperText type="info" visible>
-                Fecha seleccionada: {formatearFechaLarga(fecha)} · Mínimo 24 horas de anticipación.
-              </HelperText>
+              {esFinDeSemanaISO(fecha) ? (
+                <HelperText type="error" visible>
+                  Sábado y domingo son días no laborales. Elige una fecha de lunes a viernes.
+                </HelperText>
+              ) : (
+                <HelperText type="info" visible>
+                  Fecha seleccionada: {esFechaISOValida(fecha) ? formatearFechaLarga(fecha) : 'Formato YYYY-MM-DD'} · Lunes a viernes · Mínimo 24 h de anticipación.
+                </HelperText>
+              )}
             </View>
 
             {/* Horas Inicio y Fin */}

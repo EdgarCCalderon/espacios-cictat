@@ -11,8 +11,11 @@ import {
   aFechaISOLocal,
   alternarBloque,
   construirMatrizHoraria,
+  esFinDeSemana,
   formatearMinutos,
+  primerDiaHabilReservable,
   rangoVigente,
+  siguienteDiaHabil,
   sumarDias,
   type RangoSeleccion,
 } from '@/domain/usecases';
@@ -33,7 +36,11 @@ export function useEspacioCalendarioController(espacioId: string | undefined) {
   const [cargandoEspacio, setCargandoEspacio] = useState(true);
   const [errorEspacio, setErrorEspacio] = useState<ErrorInfo | null>(null);
 
-  const [fechaISO, setFechaISO] = useState<ISODate>(() => sumarDias(aFechaISOLocal(new Date()), 1));
+  const [fechaISO, setFechaISOState] = useState<ISODate>(() => primerDiaHabilReservable(new Date()));
+
+  const setFechaISO = useCallback((nuevaFecha: ISODate) => {
+    setFechaISOState(esFinDeSemana(nuevaFecha) ? siguienteDiaHabil(nuevaFecha) : nuevaFecha);
+  }, []);
   const [reservas, setReservas] = useState<SolicitudReservaCalendario[]>([]);
   const [cargandoReservas, setCargandoReservas] = useState(true);
   const [errorReservas, setErrorReservas] = useState<ErrorInfo | null>(null);
@@ -185,7 +192,9 @@ export function useEspacioCalendarioController(espacioId: string | undefined) {
     };
   }, [bloques, seleccion]);
 
-  const hayBloquesReservables = bloques.some((b) => b.dentroDeVentana && b.anticipacionSuficiente);
+  const esFechaFinDeSemana = esFinDeSemana(fechaISO);
+  const hayBloquesReservables =
+    !esFechaFinDeSemana && bloques.some((b) => b.esDiaHabil && b.dentroDeVentana && b.anticipacionSuficiente);
 
   const dias = useMemo(
     () => Array.from({ length: DIAS_SELECTOR }, (_, i) => sumarDias(hoyISO, i)),
@@ -198,6 +207,7 @@ export function useEspacioCalendarioController(espacioId: string | undefined) {
     errorEspacio,
     fechaISO,
     setFechaISO,
+    esFechaFinDeSemana,
     dias,
     hoyISO,
     bloques,
