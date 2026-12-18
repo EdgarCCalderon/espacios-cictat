@@ -115,22 +115,31 @@ const BloqueRow: React.FC<{
   const { titulo } = textosDe(bloque, seleccionado);
   let { sub } = textosDe(bloque, seleccionado);
 
-  // Bloques deshabilitados por día no laboral (fin de semana) o falta de anticipación (24 h).
+  // Bloques deshabilitados por día no laboral, falta de anticipación (24 h) o margen previo de limpieza (+1 h).
   const esNoLaboral = !bloque.esDiaHabil && (bloque.estado === 'libre' || bloque.estado === 'pendiente');
   const sinAnticipacion =
     !esNoLaboral &&
     bloque.dentroDeVentana &&
     !bloque.anticipacionSuficiente &&
     (bloque.estado === 'libre' || bloque.estado === 'pendiente');
+  const margenLimpiezaPrevio =
+    !esNoLaboral &&
+    !sinAnticipacion &&
+    bloque.bloqueadoPorLimpiezaPrevia &&
+    (bloque.estado === 'libre' || bloque.estado === 'pendiente');
+
   if (esNoLaboral) sub = 'Día no laboral (lunes a viernes)';
   else if (sinAnticipacion) sub = 'Requiere 24 h de anticipación';
+  else if (margenLimpiezaPrevio) sub = 'No reservable: requiere +1 h libre posterior para limpieza';
 
   const icono: IconName = esNoLaboral
     ? 'calendar-remove-outline'
     : sinAnticipacion
       ? 'clock-alert-outline'
-      : ap.icono;
-  const apagado = esNoLaboral || sinAnticipacion;
+      : margenLimpiezaPrevio
+        ? 'broom'
+        : ap.icono;
+  const apagado = esNoLaboral || sinAnticipacion || margenLimpiezaPrevio;
 
   return (
     <View style={styles.fila}>

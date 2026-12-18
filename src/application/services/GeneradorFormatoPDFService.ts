@@ -18,7 +18,7 @@ import type {
   SolicitudReserva,
 } from '@/domain/models';
 import { formatearFechaLarga } from '@/domain/usecases/calendario';
-import { supabase } from '@/infrastructure/supabase/supabaseClient';
+import { supabase, supabaseUrl } from '@/infrastructure/supabase/supabaseClient';
 import { BUCKETS, TABLAS } from '@/infrastructure/supabase/tables';
 
 import { LOGO_SIPV_DATA_URI, LOGO_UJAT_DATA_URI } from './logosInstitucionales';
@@ -481,9 +481,9 @@ export async function generarYSubirPDFPrellenado(
   let bucketUsado: string = BUCKET_FORMATOS_PDF;
 
   if (Platform.OS === 'web') {
-    // En Web, creamos un blob del HTML para respaldo documental y previsualización local
+    // En Web, subimos el respaldo documental al bucket privado sin exponer Blob URLs por query param
     const blob = new Blob([html], { type: 'text/html' });
-    localUri = typeof window !== 'undefined' ? URL.createObjectURL(blob) : '';
+    localUri = '';
 
     try {
       let { error: uploadError } = await supabase.storage
@@ -567,49 +567,95 @@ export async function generarYSubirPDFPrellenado(
   return { uri: localUri, publicUrl: null, storagePath, storageBucket: bucketUsado };
 }
 
+/** Verifica si una URI local de archivo (`file://`) es segura (sin path traversal). */
+export function esUriArchivoLocalSegura(uri: string | null | undefined): boolean {
+  if (!uri) return false;
+  const limpia = uri.trim();
+  // eslint-disable-next-line no-control-regex
+  if (!limpia || /[\u0000-\u001F<>]/.test(limpia) || limpia.includes('..')) return false;
+  return /^file:\/\/\//i.test(limpia);
+}
+
+/**
+ * Valida que una URI externa/blob de descarga provenga únicamente de un origen
+ * de confianza (mismo origen para `blob:` o nuestro host Supabase para `https:`).
+ * Bloquea DOM XSS (`<html>`), `javascript:`, `data:` y Open Redirects.
+ */
+export function esUriDescargaSegura(uri: string | null | undefined): boolean {
+  if (!uri) return false;
+  const limpia = uri.trim();
+  // eslint-disable-next-line no-control-regex
+  if (!limpia || /[\u0000-\u001F<>]/.test(limpia)) return false;
+
+  if (Platform.OS !== 'web' && esUriArchivoLocalSegura(limpia)) {
+    return true;
+  }
+
+  if (
+    Platform.OS === 'web' &&
+    typeof window !== 'undefined' &&
+    window.location?.origin &&
+    limpia.startsWith(`blob:${window.location.origin}/`)
+  ) {
+    return true;
+  }
+
+  if (/^https:\/\//i.test(limpia) && supabaseUrl) {
+    try {
+      const destino = new URL(limpia);
+      const origenSupabase = new URL(supabaseUrl).origin;
+      return destino.origin === origenSupabase;
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
+}
+
 /**
  * Permite abrir el menú nativo de compartir/guardar el PDF o la ventana limpia de impresión.
+ * Nunca interpreta HTML proveniente de `uri`; sólo acepta HTML interno explícito en `htmlRespaldo`.
  */
 export async function descargarOCompartirPDF(
-  uriOrHtml: string,
+  uri: string,
   htmlRespaldo?: string,
 ): Promise<void> {
   if (Platform.OS === 'web') {
     if (typeof window !== 'undefined') {
-      const contenidoHtml = htmlRespaldo || (uriOrHtml.includes('<html') ? uriOrHtml : null);
-      if (contenidoHtml) {
+      if (htmlRespaldo) {
         const ventana = window.open('', '_blank');
         if (ventana) {
           ventana.document.open();
-          ventana.document.write(contenidoHtml);
+          ventana.document.write(htmlRespaldo);
           ventana.document.close();
           ventana.focus();
           return;
         }
       }
-      // Si tenemos una URL/Blob
-      if (uriOrHtml) {
-        window.open(uriOrHtml, '_blank');
+      if (esUriDescargaSegura(uri)) {
+        window.open(uri, '_blank', 'noopener,noreferrer');
+        return;
       }
+      throw new Error('Enlace de documento bloqueado por política de seguridad.');
     }
     return;
   }
 
   // Móvil (iOS / Android)
   const isAvailable = await Sharing.isAvailableAsync();
-  if (isAvailable && uriOrHtml.startsWith('file://')) {
-    await Sharing.shareAsync(uriOrHtml, {
+  if (isAvailable && esUriArchivoLocalSegura(uri)) {
+    await Sharing.shareAsync(uri, {
       mimeType: 'application/pdf',
       dialogTitle: 'Descargar Formato Pre-llenado CICTAT',
       UTI: 'com.adobe.pdf',
     });
+  } else if (htmlRespaldo) {
+    await Print.printAsync({ html: htmlRespaldo });
+  } else if (esUriDescargaSegura(uri)) {
+    await Print.printAsync({ uri });
   } else {
-    // Si no está disponible sharing o no es file://, usar Print.printAsync nativo
-    if (htmlRespaldo) {
-      await Print.printAsync({ html: htmlRespaldo });
-    } else {
-      await Print.printAsync({ uri: uriOrHtml });
-    }
+    throw new Error('Enlace de documento bloqueado por política de seguridad.');
   }
 }
 
@@ -645,6 +691,8 @@ export const generadorFormatoPDFService = {
   generarYSubirPDFPrellenado,
   descargarOCompartirPDF,
   regenerarYDescargarPDF,
+  esUriArchivoLocalSegura,
+  esUriDescargaSegura,
 };
 
 export default generadorFormatoPDFService;

@@ -74,12 +74,25 @@ export interface IAutenticacionGateway {
 // Espacios
 // ─────────────────────────────────────────────────────────────────────────────
 
+export interface EntradaSubirFotoEspacio {
+  espacioId: UUID;
+  codigoEspacio: string;
+  nombreSeguro: string;
+  datos: ArrayBuffer;
+  mimeType: 'image/jpeg' | 'image/png';
+}
+
 export interface IEspacioRepository {
   /** Catálogo completo de `espacios`, ordenado por `codigo_espacio` ASC. */
   listarCatalogo(): Promise<Espacio[]>;
   obtenerPorId(id: UUID): Promise<Espacio | null>;
-  /** Actualiza campos editables de un espacio (`esta_activo`, `capacidad`, `equipamiento_incluido`, `reglamento`). */
+  /** Actualiza campos editables de un espacio (`esta_activo`, `capacidad`, `equipamiento_incluido`, `reglamento`, `imagen_url`). */
   actualizar(espacioId: UUID, datos: Partial<Espacio>): Promise<Espacio>;
+  /**
+   * Sube una fotografía validada y re-codificada al bucket público `espacios-fotos`
+   * y devuelve su URL pública `https://`.
+   */
+  subirFoto(entrada: EntradaSubirFotoEspacio): Promise<string>;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

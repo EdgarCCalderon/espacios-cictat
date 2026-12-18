@@ -153,6 +153,7 @@ export default function PanelAdminScreen() {
             procesandoId={ctrl.procesandoId}
             onToggleEstado={ctrl.toggleEstadoEspacio}
             onActualizarEspacio={ctrl.actualizarEspacioCatalogo}
+            onSubirFotoEspacio={ctrl.subirFotoEspacio}
           />
         );
       case 'reportes':

@@ -44,6 +44,8 @@ export interface BloqueHorario {
   anticipacionSuficiente: boolean;
   /** `false` si la fecha cae en sábado o domingo (días no laborales). */
   esDiaHabil: boolean;
+  /** `true` si elegir este bloque causaría que su +1 h posterior de limpieza choque con una reserva aprobada. */
+  bloqueadoPorLimpiezaPrevia: boolean;
   /** Se puede elegir como parte de una nueva solicitud. */
   seleccionable: boolean;
 }
@@ -223,6 +225,10 @@ export const construirMatrizHoraria = (
 
     const dentroDeVentana = fin <= VENTANA_FIN_MIN;
     const anticipacionSuficiente = cumpleAnticipacion(fechaISO, ini, ahora);
+    // Si una reserva termina en `fin`, necesita [fin, fin + 60) libre de reservas aprobadas para limpieza.
+    const bloqueadoPorLimpiezaPrevia =
+      (estado === 'libre' || estado === 'pendiente') &&
+      aprobadas.some((a) => traslapa(fin, fin + LIMPIEZA_POR_DEFECTO_MIN, a.inicio, a.limpiezaFin));
 
     bloques.push({
       indice: i,
@@ -234,8 +240,13 @@ export const construirMatrizHoraria = (
       dentroDeVentana,
       anticipacionSuficiente,
       esDiaHabil: diaHabil,
+      bloqueadoPorLimpiezaPrevia,
       seleccionable:
-        diaHabil && dentroDeVentana && anticipacionSuficiente && (estado === 'libre' || estado === 'pendiente'),
+        diaHabil &&
+        dentroDeVentana &&
+        anticipacionSuficiente &&
+        !bloqueadoPorLimpiezaPrevia &&
+        (estado === 'libre' || estado === 'pendiente'),
     });
   }
   return bloques;

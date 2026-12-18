@@ -16,6 +16,7 @@ import {
   construirRutaStorage,
   ErrorArchivoInseguro,
   prepararArchivoSeguro,
+  type ArchivoSeguro,
 } from '@/application/security/fileSecurity';
 import {
   esFechaISOValida,
@@ -234,34 +235,39 @@ class SolicitudUsuarioController {
     solicitudId: string,
     archivoSeleccionado: DocumentPickerAsset,
     rol: RolUsuario,
+    archivoPrevalidado?: ArchivoSeguro,
   ): Promise<{ path: string; url: string | null }> {
     const uid = exigirUUID(usuarioId, 'identificador del usuario');
     const sid = exigirUUID(solicitudId, 'identificador de la solicitud');
     const tipoDocumento = rol === 'publico_general' ? 'ine_externo' : 'credencial_posgrado';
 
     // 1. Validación estricta anti Web Shells, doble extensión, magic bytes, 5 MB y re-codificación
-    let archivoSeguro;
-    try {
-      archivoSeguro = await prepararArchivoSeguro(archivoSeleccionado, {
-        prefijoNombre: tipoDocumento,
-      });
-    } catch (err) {
-      if (err instanceof ErrorArchivoInseguro) {
-        void repositorios.auditoria.registrar({
-          evento: 'ARCHIVO_RECHAZADO_SEGURIDAD',
-          severidad: 'WARNING',
-          usuario_id: uid,
-          tabla_afectada: TABLAS.documentosSolicitud,
-          detalle: {
-            solicitud_id: sid,
-            nombre_archivo: sanitizeInput(archivoSeleccionado.name, 160),
-            mime_declarado: archivoSeleccionado.mimeType ?? null,
-            tamano_declarado: archivoSeleccionado.size ?? null,
-            motivo: err.message,
-          },
+    let archivoSeguro: ArchivoSeguro;
+    if (archivoPrevalidado) {
+      archivoSeguro = archivoPrevalidado;
+    } else {
+      try {
+        archivoSeguro = await prepararArchivoSeguro(archivoSeleccionado, {
+          prefijoNombre: tipoDocumento,
         });
+      } catch (err) {
+        if (err instanceof ErrorArchivoInseguro) {
+          void repositorios.auditoria.registrar({
+            evento: 'ARCHIVO_RECHAZADO_SEGURIDAD',
+            severidad: 'WARNING',
+            usuario_id: uid,
+            tabla_afectada: TABLAS.documentosSolicitud,
+            detalle: {
+              solicitud_id: sid,
+              nombre_archivo: sanitizeInput(archivoSeleccionado.name, 160),
+              mime_declarado: archivoSeleccionado.mimeType ?? null,
+              tamano_declarado: archivoSeleccionado.size ?? null,
+              motivo: err.message,
+            },
+          });
+        }
+        throw err;
       }
-      throw err;
     }
 
     // 2. Ruta segura obligatoria en bucket privado: `${userId}/${solicitudId}/${nombreSeguro}`
@@ -367,14 +373,41 @@ class SolicitudUsuarioController {
       throw new Error(validacion.error ?? 'La solicitud no cumple con las reglas institucionales.');
     }
 
-    // Paso 2: Insert en public.solicitudes_reservas
+    // Paso 1.5 (A-01): Validar y re-codificar el archivo ANTES de insertar en BD para no crear solicitudes huérfanas.
+    const tipoDocumento = perfil.rol === 'publico_general' ? 'ine_externo' : 'credencial_posgrado';
+    let archivoSeguro: ArchivoSeguro;
+    try {
+      archivoSeguro = await prepararArchivoSeguro(archivoIdentificacion, {
+        prefijoNombre: tipoDocumento,
+      });
+    } catch (err) {
+      if (err instanceof ErrorArchivoInseguro) {
+        void repositorios.auditoria.registrar({
+          evento: 'ARCHIVO_RECHAZADO_SEGURIDAD',
+          severidad: 'WARNING',
+          usuario_id: uid,
+          tabla_afectada: TABLAS.documentosSolicitud,
+          detalle: {
+            solicitud_id: null,
+            nombre_archivo: sanitizeInput(archivoIdentificacion.name, 160),
+            mime_declarado: archivoIdentificacion.mimeType ?? null,
+            tamano_declarado: archivoIdentificacion.size ?? null,
+            motivo: err.message,
+          },
+        });
+      }
+      throw err;
+    }
+
+    // Paso 2 (M-03): Insert usando siempre `horaFinLimpieza` autoritativa calculada por el controlador.
+    const horaFinLimpiezaAutoritativa = validacion.horaFinLimpieza ?? sumarMinutos(horaFin, 60);
     const insertPayload = {
       usuario_id: uid,
       espacio_id: eid,
       fecha_evento: fechaISO,
       hora_inicio: horaInicio,
       hora_fin: horaFin,
-      hora_fin_limpieza: horaFinLimpieza,
+      hora_fin_limpieza: horaFinLimpiezaAutoritativa,
       tema_evento: temaSanitizado,
       estado: 'pendiente' satisfies EstadoSolicitud,
     };
@@ -393,13 +426,38 @@ class SolicitudUsuarioController {
 
     const solicitud = solicitudData as SolicitudReserva;
 
-    // Paso 3: Subida de Credencial / INE
-    await this.subirArchivoIdentificacion(
-      perfil.id,
-      solicitud.id,
-      archivoIdentificacion,
-      perfil.rol,
-    );
+    // Paso 3 (A-01): Subida de Credencial / INE con limpieza/rollback automático si falla Storage o BD.
+    try {
+      await this.subirArchivoIdentificacion(
+        uid,
+        solicitud.id,
+        archivoIdentificacion,
+        perfil.rol,
+        archivoSeguro,
+      );
+    } catch (uploadErr) {
+      try {
+        const { error: delErr } = await supabase
+          .from(TABLAS.solicitudesReservas)
+          .delete()
+          .eq('id', solicitud.id)
+          .eq('usuario_id', uid);
+        if (delErr) {
+          await supabase
+            .from(TABLAS.solicitudesReservas)
+            .update({
+              estado: 'cancelada' satisfies EstadoSolicitud,
+              motivo_rechazo_cancelacion:
+                'Cancelada automáticamente por fallo al adjuntar la identificación oficial.',
+            })
+            .eq('id', solicitud.id)
+            .eq('usuario_id', uid);
+        }
+      } catch (cleanupErr) {
+        console.warn('[SolicitudUsuarioController] No se pudo limpiar solicitud tras fallo de archivo:', cleanupErr);
+      }
+      throw uploadErr;
+    }
 
     // Paso 4: Generación y subida del Formato PDF pre-llenado
     const { uri: pdfUri, publicUrl: pdfUrl } =
@@ -420,6 +478,36 @@ class SolicitudUsuarioController {
    */
   async obtenerMisSolicitudes(usuarioId: string): Promise<SolicitudConDetalles[]> {
     if (!esUUIDValido(usuarioId)) return [];
+
+    // Consulta única con relaciones anidadas (elimina la tormenta N+1 de 1+3N peticiones).
+    const { data: filasAnidadas, error: nestedError } = await supabase
+      .from(TABLAS.solicitudesReservas)
+      .select(
+        '*, espacio:espacios!espacio_id(*), documentos:documentos_solicitud(*), historial:historial_estados_solicitud(*)',
+      )
+      .eq('usuario_id', usuarioId)
+      .order('created_at', { ascending: false });
+
+    if (!nestedError && filasAnidadas) {
+      return (filasAnidadas as Record<string, unknown>[]).map((raw) => {
+        const espacioRaw = raw.espacio;
+        const docsRaw = raw.documentos;
+        const histRaw = raw.historial;
+        const espacio = (Array.isArray(espacioRaw) ? espacioRaw[0] : espacioRaw) as Espacio | null;
+        const documentos = (Array.isArray(docsRaw) ? docsRaw : []) as DocumentoSolicitud[];
+        const historial = (Array.isArray(histRaw) ? [...histRaw] : []) as HistorialEstadoSolicitud[];
+        historial.sort((a, b) => a.fecha_cambio.localeCompare(b.fecha_cambio));
+
+        return {
+          ...(raw as unknown as SolicitudReserva),
+          espacio: espacio ?? null,
+          documentos,
+          historial,
+        };
+      });
+    }
+
+    // Respaldo por lotes (máximo 4 consultas totales sin N+1) si el join embebido no responde
     const { data: solicitudes, error } = await supabase
       .from(TABLAS.solicitudesReservas)
       .select('*')
@@ -430,31 +518,44 @@ class SolicitudUsuarioController {
       throw new Error(`Error al consultar tus solicitudes: ${error.message}`);
     }
 
-    if (!solicitudes || solicitudes.length === 0) return [];
+    const lista = (solicitudes as SolicitudReserva[]) ?? [];
+    if (lista.length === 0) return [];
 
-    // Enriquecer en paralelo con espacio, documentos e historial
-    const enriquecidas = await Promise.all(
-      (solicitudes as SolicitudReserva[]).map(async (sol) => {
-        const [espacioRes, docsRes, histRes] = await Promise.all([
-          supabase.from(TABLAS.espacios).select('*').eq('id', sol.espacio_id).maybeSingle(),
-          supabase.from(TABLAS.documentosSolicitud).select('*').eq('solicitud_id', sol.id),
-          supabase
-            .from(TABLAS.historialEstadosSolicitud)
-            .select('*')
-            .eq('solicitud_id', sol.id)
-            .order('fecha_cambio', { ascending: true }),
-        ]);
+    const solicitudIds = lista.map((s) => s.id);
+    const espacioIds = Array.from(new Set(lista.map((s) => s.espacio_id)));
 
-        return {
-          ...sol,
-          espacio: (espacioRes.data as Espacio | null) ?? null,
-          documentos: (docsRes.data as DocumentoSolicitud[]) ?? [],
-          historial: (histRes.data as HistorialEstadoSolicitud[]) ?? [],
-        };
-      }),
+    const [espaciosRes, docsRes, histRes] = await Promise.all([
+      supabase.from(TABLAS.espacios).select('*').in('id', espacioIds),
+      supabase.from(TABLAS.documentosSolicitud).select('*').in('solicitud_id', solicitudIds),
+      supabase
+        .from(TABLAS.historialEstadosSolicitud)
+        .select('*')
+        .in('solicitud_id', solicitudIds)
+        .order('fecha_cambio', { ascending: true }),
+    ]);
+
+    const mapaEspacios = new Map<string, Espacio>(
+      ((espaciosRes.data as Espacio[]) ?? []).map((e) => [e.id, e]),
     );
+    const mapaDocs = new Map<string, DocumentoSolicitud[]>();
+    for (const d of (docsRes.data as DocumentoSolicitud[]) ?? []) {
+      const arr = mapaDocs.get(d.solicitud_id) ?? [];
+      arr.push(d);
+      mapaDocs.set(d.solicitud_id, arr);
+    }
+    const mapaHist = new Map<string, HistorialEstadoSolicitud[]>();
+    for (const h of (histRes.data as HistorialEstadoSolicitud[]) ?? []) {
+      const arr = mapaHist.get(h.solicitud_id) ?? [];
+      arr.push(h);
+      mapaHist.set(h.solicitud_id, arr);
+    }
 
-    return enriquecidas;
+    return lista.map((sol) => ({
+      ...sol,
+      espacio: mapaEspacios.get(sol.espacio_id) ?? null,
+      documentos: mapaDocs.get(sol.id) ?? [],
+      historial: mapaHist.get(sol.id) ?? [],
+    }));
   }
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -527,6 +628,25 @@ class SolicitudUsuarioController {
     if (!esUUIDValido(usuarioId)) {
       return () => {};
     }
+
+    let activo = true;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const programarRefresco = () => {
+      if (!activo) return;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        if (!activo) return;
+        this.obtenerMisSolicitudes(usuarioId)
+          .then((datos) => {
+            if (activo) onCambio(datos);
+          })
+          .catch((err: unknown) => {
+            console.warn('[SolicitudUsuarioController] Error al refrescar realtime:', err);
+          });
+      }, 300);
+    };
+
     const canal = supabase
       .channel(`mis-solicitudes-${usuarioId}-${Math.random().toString(36).slice(2, 7)}`)
       .on(
@@ -537,17 +657,13 @@ class SolicitudUsuarioController {
           table: TABLAS.solicitudesReservas,
           filter: `usuario_id=eq.${usuarioId}`,
         },
-        () => {
-          this.obtenerMisSolicitudes(usuarioId)
-            .then(onCambio)
-            .catch((err: unknown) => {
-              console.warn('[SolicitudUsuarioController] Error al refrescar realtime:', err);
-            });
-        },
+        programarRefresco,
       )
       .subscribe();
 
     return () => {
+      activo = false;
+      if (debounceTimer) clearTimeout(debounceTimer);
       void supabase.removeChannel(canal);
     };
   }

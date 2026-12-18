@@ -114,9 +114,18 @@ export function exigirUUID(valor: unknown, etiqueta = 'identificador'): string {
   return uuid;
 }
 
-/** Fecha "YYYY-MM-DD" estricta. */
+/** Fecha "YYYY-MM-DD" estricta (verifica que exista realmente en el calendario, sin rollover). */
 export function esFechaISOValida(valor: unknown): valor is string {
-  return typeof valor === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(valor) && !Number.isNaN(Date.parse(valor));
+  if (typeof valor !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(valor)) return false;
+  const [y, m, d] = valor.split('-').map(Number);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const fecha = new Date(y, m - 1, d, 12, 0, 0, 0);
+  return (
+    !Number.isNaN(fecha.getTime()) &&
+    fecha.getFullYear() === y &&
+    fecha.getMonth() === m - 1 &&
+    fecha.getDate() === d
+  );
 }
 
 /** Hora "HH:mm" u "HH:mm:ss" estricta. */
@@ -124,13 +133,52 @@ export function esHoraValida(valor: unknown): valor is string {
   return typeof valor === 'string' && /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(valor);
 }
 
+/** Detecta hosts locales o redes privadas/link-local (anti SSRF / referencias locales). */
+function esHostPrivadoOLocal(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h || h === 'localhost' || h === '0.0.0.0' || h === '::1' || h.endsWith('.local') || h.endsWith('.internal')) {
+    return true;
+  }
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (m) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+  }
+  return false;
+}
+
 /**
- * Sólo permite URLs de imagen con esquemas seguros (https, http, file, blob y
- * data:image). Devuelve `null` si el esquema no es seguro.
+ * Valida una URL pública de imagen para persistir en base de datos (`espacios.imagen_url`).
+ * Sólo acepta `https://` hacia un host público válido (bloquea `http://`, `file://`,
+ * `blob:`, `data:`, `localhost` e IPs privadas).
+ */
+export function sanitizarUrlImagenPublica(url: string | null | undefined): string | null {
+  const limpia = (url ?? '').trim().replace(CARACTERES_CONTROL, '');
+  if (!limpia || limpia.length > 2048 || !/^https:\/\//i.test(limpia)) return null;
+  try {
+    const parsed = new URL(limpia);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
+    if (esHostPrivadoOLocal(parsed.hostname)) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Valida una URL de imagen para renderizado seguro en UI (`<EspacioImage />`).
+ * Permite únicamente URLs públicas `https://` válidas o `data:image/(png|jpeg|webp);base64,...`.
+ * Rechaza `file://`, `blob:`, `http://`, `data:image/svg+xml` y hosts privados/locales.
  */
 export function sanitizarUrlImagen(url: string | null | undefined): string | null {
   const limpia = (url ?? '').trim().replace(CARACTERES_CONTROL, '');
   if (!limpia) return null;
-  if (/^(https?:\/\/|file:\/\/|blob:|data:image\/(png|jpe?g|webp);base64,)/i.test(limpia)) return limpia;
-  return null;
+  if (/^data:image\/(png|jpe?g|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(limpia)) {
+    return limpia;
+  }
+  return sanitizarUrlImagenPublica(limpia);
 }

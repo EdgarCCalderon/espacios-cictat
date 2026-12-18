@@ -37,6 +37,7 @@ const EXTENSIONES_PELIGROSAS = new Set([
   'js', 'mjs', 'cjs', 'jsx', 'ts', 'html', 'htm', 'xhtml', 'shtml', 'svg', 'xml', 'hta',
   'exe', 'dll', 'scr', 'msi', 'com', 'bat', 'cmd', 'ps1', 'psm1', 'vbs', 'vbe', 'wsf', 'sh', 'bash',
   'asp', 'aspx', 'ashx', 'jsp', 'jspx', 'cgi', 'pl', 'py', 'rb', 'jar', 'war', 'apk', 'swf',
+  'htaccess', 'htpasswd', 'config', 'ini', 'env',
 ]);
 
 /** Archivo de entrada compatible con `DocumentPickerAsset` de expo-document-picker. */
@@ -75,7 +76,7 @@ export class ErrorArchivoInseguro extends Error {
 export function validarNombreArchivo(nombre: string): keyof typeof MIME_POR_EXTENSION {
   const crudo = (nombre ?? '').trim();
   if (!crudo) throw new ErrorArchivoInseguro('El archivo no tiene nombre.');
-  if (/[\u0000-\u001F\\/]/.test(crudo) || crudo.includes('..')) {
+  if (crudo.startsWith('.') || /[\u0000-\u001F\\/]/.test(crudo) || crudo.includes('..')) {
     throw new ErrorArchivoInseguro('El nombre del archivo contiene caracteres o rutas no permitidas.');
   }
 
@@ -194,9 +195,13 @@ function bytesALatin1(datos: ArrayBuffer): string {
 }
 
 const PATRONES_PDF_ACTIVO = [
-  /\/JavaScript\b/,
-  /\/JS\s*[(<]/,
+  /\/JavaScript\b/i,
+  /\/JS\b/,
+  /\/OpenAction\b/,
+  /\/AA\b/,
   /\/Launch\b/,
+  /\/GoToR\b/,
+  /\/GoToE\b/,
   /\/EmbeddedFile\b/,
   /\/RichMedia\b/,
   /\/XFA\b/,
@@ -204,10 +209,23 @@ const PATRONES_PDF_ACTIVO = [
   /\/ImportData\b/,
 ];
 
-/** Rechaza PDFs con contenido activo (scripts, lanzadores o archivos incrustados). */
+/** Decodifica nombres PDF ofuscados con escapes hex (`#61` → `a`) para impedir bypass del escáner. */
+function decodificarNombresHexPdf(texto: string): string {
+  return texto.replace(/#([0-9a-fA-F]{2})/g, (_, hex: string) => {
+    const code = Number.parseInt(hex, 16);
+    return code >= 32 && code <= 126 ? String.fromCharCode(code) : '';
+  });
+}
+
+/** Rechaza PDFs con contenido activo (scripts, acciones automáticas, lanzadores o archivos incrustados). */
 export function validarPdfSinContenidoActivo(datos: ArrayBuffer): void {
   const texto = bytesALatin1(datos);
-  if (/<\s*script\b|<\?php/i.test(texto) || PATRONES_PDF_ACTIVO.some((re) => re.test(texto))) {
+  const normalizado = decodificarNombresHexPdf(texto);
+  if (
+    /<\s*script\b|<\?php/i.test(texto) ||
+    /<\s*script\b|<\?php/i.test(normalizado) ||
+    PATRONES_PDF_ACTIVO.some((re) => re.test(texto) || re.test(normalizado))
+  ) {
     throw new ErrorArchivoInseguro(
       'El PDF contiene contenido activo (scripts, acciones automáticas o archivos incrustados) y fue bloqueado por seguridad. Exporta o escanea el documento como un PDF simple.',
     );
@@ -274,7 +292,7 @@ export function construirRutaStorage(userId: string, solicitudId: string, nombre
   return `${userId.toLowerCase()}/${solicitudId.toLowerCase()}/${nombreSeguro}`;
 }
 
-/** Valida que una ruta de Storage no intente salir de su carpeta (path traversal). */
+/** Valida que una ruta de Storage no intente salir de su carpeta (path traversal plano o codificado). */
 export function esRutaStorageSegura(ruta: string | null | undefined): ruta is string {
   if (!ruta) return false;
   const limpia = ruta.trim();
@@ -284,6 +302,7 @@ export function esRutaStorageSegura(ruta: string | null | undefined): ruta is st
     !limpia.startsWith('/') &&
     !limpia.includes('..') &&
     !limpia.includes('\\') &&
+    !limpia.includes('%') &&
     !/^[a-z]+:\/\//i.test(limpia) &&
     !/[\u0000-\u001F]/.test(limpia)
   );

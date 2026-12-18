@@ -211,6 +211,10 @@ export default function NuevaSolicitudScreen() {
       setSnackError('Selecciona un espacio válido.');
       return;
     }
+    if (!esFechaISOValida(fecha)) {
+      setSnackError('La fecha ingresada no es válida en el calendario (usa formato YYYY-MM-DD real).');
+      return;
+    }
     if (esFinDeSemanaISO(fecha)) {
       setSnackError('Los sábados y domingos son días no laborales. Selecciona una fecha de lunes a viernes.');
       return;
@@ -252,13 +256,18 @@ export default function NuevaSolicitudScreen() {
 
       setMensajeEstado('¡Formato oficial PDF generado exitosamente!');
 
-      // Redirigir a confirmación pasando el id de la solicitud y uri local/remoto
+      // Redirigir a confirmación: en Web nunca se pasa `pdfUri` por URL (se regenera de forma segura).
+      // En móvil sólo se pasa la ruta local `file://` recién generada por expo-print.
+      const pdfUriLocal =
+        Platform.OS !== 'web' && resultado.pdfUri && /^file:\/\/\//i.test(resultado.pdfUri)
+          ? resultado.pdfUri
+          : undefined;
+
       router.replace({
         pathname: '/solicitud/confirmacion',
-        params: {
-          solicitudId: resultado.solicitud.id,
-          pdfUri: resultado.pdfUri,
-        },
+        params: pdfUriLocal
+          ? { solicitudId: resultado.solicitud.id, pdfUri: pdfUriLocal }
+          : { solicitudId: resultado.solicitud.id },
       });
     } catch (err) {
       console.error('[NuevaSolicitud] Error al enviar:', err);
@@ -478,14 +487,20 @@ export default function NuevaSolicitudScreen() {
                 value={fecha}
                 onChangeText={setFecha}
                 placeholder="2026-11-20"
-                error={esFinDeSemanaISO(fecha)}
+                error={
+                  (fecha.trim().length >= 10 && !esFechaISOValida(fecha)) || esFinDeSemanaISO(fecha)
+                }
                 style={styles.textInput}
                 outlineColor={cictatColors.borderSoft}
                 activeOutlineColor={cictatColors.terracotta}
                 textColor={cictatColors.carbon}
                 left={<TextInput.Icon icon="calendar" color={cictatColors.textSecondary} />}
               />
-              {esFinDeSemanaISO(fecha) ? (
+              {fecha.trim().length >= 10 && !esFechaISOValida(fecha) ? (
+                <HelperText type="error" visible>
+                  La fecha ingresada no existe en el calendario. Verifica mes y día (YYYY-MM-DD).
+                </HelperText>
+              ) : esFinDeSemanaISO(fecha) ? (
                 <HelperText type="error" visible>
                   Sábado y domingo son días no laborales. Elige una fecha de lunes a viernes.
                 </HelperText>

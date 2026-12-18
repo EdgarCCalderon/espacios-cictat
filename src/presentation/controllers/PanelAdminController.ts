@@ -10,10 +10,15 @@
  * PostgREST, sin ocultar nunca la causa.
  */
 import {
+  ErrorArchivoInseguro,
+  prepararArchivoSeguro,
+  type ArchivoEntrada,
+} from '@/application/security/fileSecurity';
+import {
   exigirUUID,
   sanitizeInput,
   sanitizeInputONull,
-  sanitizarUrlImagen,
+  sanitizarUrlImagenPublica,
 } from '@/application/security/sanitizer';
 import type {
   Espacio,
@@ -192,6 +197,9 @@ export class PanelAdminController {
     }
 
     const datosSanitizados: Partial<Espacio> = { ...datos };
+    // La columna `imagenes` no existe en `public.espacios`; siempre persistir únicamente en `imagen_url`.
+    delete datosSanitizados.imagenes;
+
     if (datos.nombre !== undefined) {
       datosSanitizados.nombre = sanitizeInput(datos.nombre, 120);
     }
@@ -203,14 +211,13 @@ export class PanelAdminController {
     }
     if (datos.imagenes !== undefined) {
       const imgsSeguras = (datos.imagenes ?? [])
-        .map((url) => sanitizarUrlImagen(url))
+        .map((url) => sanitizarUrlImagenPublica(url))
         .filter((u): u is string => Boolean(u));
-      datosSanitizados.imagenes = imgsSeguras;
       datosSanitizados.imagen_url = imgsSeguras.length > 0 ? imgsSeguras.join('||') : null;
     } else if (datos.imagen_url !== undefined) {
       const partes = (datos.imagen_url ?? '')
         .split('||')
-        .map((url) => sanitizarUrlImagen(url))
+        .map((url) => sanitizarUrlImagenPublica(url))
         .filter((u): u is string => Boolean(u));
       datosSanitizados.imagen_url = partes.length > 0 ? partes.join('||') : null;
     }
@@ -221,6 +228,37 @@ export class PanelAdminController {
   async toggleEstadoEspacio(espacioId: UUID, estaActivo: boolean): Promise<Espacio> {
     const eid = exigirUUID(espacioId, 'identificador del espacio');
     return this.espacios.actualizar(eid, { esta_activo: estaActivo });
+  }
+
+  /**
+   * Valida, re-codifica a JPEG limpio (anti-WebShell/EXIF, máx. 5 MB) y sube una
+   * fotografía del catálogo al bucket público `espacios-fotos`, devolviendo su URL `https://`.
+   */
+  async subirFotoEspacio(
+    espacioId: UUID,
+    codigoEspacio: string,
+    archivo: ArchivoEntrada,
+  ): Promise<string> {
+    const eid = exigirUUID(espacioId, 'identificador del espacio');
+    const prefijo =
+      sanitizeInput(codigoEspacio, 24)
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]/g, '') || 'espacio';
+
+    const archivoSeguro = await prepararArchivoSeguro(archivo, { prefijoNombre: prefijo });
+    if (archivoSeguro.mimeType !== 'image/jpeg' && archivoSeguro.mimeType !== 'image/png') {
+      throw new ErrorArchivoInseguro(
+        'Sólo se permiten fotografías en formato JPG o PNG para los espacios del catálogo.',
+      );
+    }
+
+    return this.espacios.subirFoto({
+      espacioId: eid,
+      codigoEspacio: prefijo,
+      nombreSeguro: archivoSeguro.nombreSeguro,
+      datos: archivoSeguro.datos,
+      mimeType: archivoSeguro.mimeType,
+    });
   }
 
   // ── 4. Reporte de ocupación, KPIs y bitácora de auditoría ──────────────────

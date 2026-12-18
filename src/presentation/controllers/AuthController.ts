@@ -14,7 +14,7 @@
  */
 import { sanitizeInput, sanitizeInputONull } from '@/application/security/sanitizer';
 import { ErrorAuth, aErrorAuthInfo, type ErrorAuthInfo } from '@/domain/errors/ErrorAuth';
-import { ETIQUETA_ROL, type PerfilUsuario, type RolUsuario, type UUID } from '@/domain/models';
+import type { PerfilUsuario, RolUsuario, UUID } from '@/domain/models';
 import type {
   IAutenticacionGateway,
   IPerfilRepository,
@@ -363,9 +363,8 @@ export class AuthController {
       if (e instanceof ErrorAuth && e.codigo === 'usuario_existente') {
         throw new ErrorAuth(
           'usuario_existente',
-          'Ya existe una cuenta con ese correo y la contraseña no coincide. Inicia sesión con tu contraseña actual.',
+          'No fue posible completar el acceso o registro. Verifica tus credenciales o intenta iniciar sesión.',
           e.detalleTecnico,
-          { password: 'Contraseña incorrecta para una cuenta existente.' },
         );
       }
       throw e;
@@ -390,7 +389,7 @@ export class AuthController {
         if (existente.rol !== rolEsperado) {
           throw new ErrorAuth(
             'rol_no_coincide',
-            `Esta cuenta está registrada como «${ETIQUETA_ROL[existente.rol]}», no como «${ETIQUETA_ROL[rolEsperado]}». Ingresa por el acceso que le corresponde.`,
+            'Acceso denegado. Verifica tus credenciales y que estés ingresando por el portal correspondiente a tu cuenta.',
           );
         }
         return { ok: true, estado: 'autenticado', userId: usuario.id, perfil: existente, perfilCreado: false };
@@ -442,7 +441,7 @@ export class AuthController {
         return aErrorAuthInfo(
           new ErrorAuth(
             'perfil_duplicado',
-            'Ya existe un perfil con esa matrícula o correo. Si ya activaste tu cuenta, usa «Ya tengo cuenta activa».',
+            'No fue posible completar el registro del perfil. Verifica tus datos o inicia sesión con tu cuenta existente.',
             e.json,
           ),
         );

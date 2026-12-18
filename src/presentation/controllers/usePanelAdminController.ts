@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import type { ArchivoEntrada } from '@/application/security/fileSecurity';
 import type {
   Espacio,
   EstadoDictamen,
@@ -351,6 +352,19 @@ export const usePanelAdminController = () => {
     [],
   );
 
+  const subirFotoEspacio = useCallback(
+    async (espacioId: UUID, codigoEspacio: string, archivo: ArchivoEntrada): Promise<string> => {
+      const urlPublica = await panelAdminController.subirFotoEspacio(
+        espacioId,
+        codigoEspacio,
+        archivo,
+      );
+      setMensajeExito('Fotografía subida a Storage. Pulsa "Guardar Cambios" para aplicarla.');
+      return urlPublica;
+    },
+    [],
+  );
+
   const actualizarRangoReporte = useCallback(
     async (inicioISO: ISODate, finISO: ISODate) => {
       setFechaInicioReporte(inicioISO);
@@ -406,6 +420,7 @@ export const usePanelAdminController = () => {
     generarDatosDemo,
     toggleEstadoEspacio,
     actualizarEspacioCatalogo,
+    subirFotoEspacio,
     obtenerUrlDocumento,
   };
 };

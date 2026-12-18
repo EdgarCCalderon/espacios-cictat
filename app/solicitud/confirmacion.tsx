@@ -45,7 +45,12 @@ export default function ConfirmacionSolicitudScreen() {
   const rawSolicitudId = normalizarParametro(rawParams.solicitudId);
   const solicitudId = normalizarUUID(rawSolicitudId);
   const solicitudIdInvalido = !!rawSolicitudId && !solicitudId;
-  const paramPdfUri = normalizarParametro(rawParams.pdfUri);
+  const rawPdfUri = normalizarParametro(rawParams.pdfUri);
+  // Anti-XSS / Anti-Open-Redirect: ignorar `pdfUri` en Web y aceptar sólo `file:///` local en móvil.
+  const pdfUriLocal =
+    Platform.OS !== 'web' && generadorFormatoPDFService.esUriArchivoLocalSegura(rawPdfUri)
+      ? rawPdfUri
+      : null;
 
   const [solicitud, setSolicitud] = useState<SolicitudReserva | null>(null);
   const [espacio, setEspacio] = useState<Espacio | null>(null);
@@ -102,34 +107,34 @@ export default function ConfirmacionSolicitudScreen() {
   const manejarDescargarOImprimir = useCallback(async () => {
     setDescargando(true);
     try {
-      if (paramPdfUri && paramPdfUri.trim()) {
-        await generadorFormatoPDFService.descargarOCompartirPDF(paramPdfUri);
+      if (pdfUriLocal) {
+        await generadorFormatoPDFService.descargarOCompartirPDF(pdfUriLocal);
       } else if (perfil && espacio && solicitud) {
         await generadorFormatoPDFService.regenerarYDescargarPDF(perfil, espacio, solicitud);
-      } else {
+      } else if (Platform.OS !== 'web' && solicitudId) {
         setSnack('Generando vista previa del documento...');
-        if (solicitudId) {
-          // Consultar documento adjunto
-          const { data: docData } = await supabase
-            .from(TABLAS.documentosSolicitud)
-            .select('*')
-            .eq('solicitud_id', solicitudId)
-            .eq('tipo_documento', 'formato_pdf_prellenado')
-            .maybeSingle();
+        const { data: docData } = await supabase
+          .from(TABLAS.documentosSolicitud)
+          .select('*')
+          .eq('solicitud_id', solicitudId)
+          .eq('tipo_documento', 'formato_pdf_prellenado')
+          .maybeSingle();
 
-          if (docData?.storage_path) {
-            const signedUrl = await repositorios.documentos.obtenerUrlFirmada(
-              docData as DocumentoSolicitud,
-              SIGNED_URL_TTL_SEGUNDOS,
-            );
+        const doc = docData as DocumentoSolicitud | null;
+        if (doc?.storage_path && doc.mime_type === 'application/pdf') {
+          const signedUrl = await repositorios.documentos.obtenerUrlFirmada(
+            doc,
+            SIGNED_URL_TTL_SEGUNDOS,
+          );
 
-            if (signedUrl) {
-              await generadorFormatoPDFService.descargarOCompartirPDF(signedUrl);
-              return;
-            }
+          if (signedUrl) {
+            await generadorFormatoPDFService.descargarOCompartirPDF(signedUrl);
+            return;
           }
         }
         setSnack('No se encontró el documento local. Puedes descargarlo en "Mis Solicitudes".');
+      } else {
+        setSnack('Espera un momento a que carguen los datos o descárgalo desde "Mis Solicitudes".');
       }
     } catch (err) {
       console.error('[Confirmacion] Error descargando PDF:', err);
@@ -137,7 +142,7 @@ export default function ConfirmacionSolicitudScreen() {
     } finally {
       setDescargando(false);
     }
-  }, [paramPdfUri, perfil, espacio, solicitud, solicitudId]);
+  }, [pdfUriLocal, perfil, espacio, solicitud, solicitudId]);
 
   const folioTexto = solicitudId ? `CICTAT-${solicitudId.slice(0, 8).toUpperCase()}` : 'CICTAT-REGISTRADO';
 

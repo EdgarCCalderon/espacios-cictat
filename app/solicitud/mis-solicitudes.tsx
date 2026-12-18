@@ -15,6 +15,7 @@ import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -150,10 +151,22 @@ export default function MisSolicitudesScreen() {
 
       setDescargandoId(sol.id);
       try {
-        // Buscar si existe el formato en bucket privado y generar Signed URL temporal (300 s) al clic
+        // En Web regeneramos siempre con datos escapados en cliente (A-05): evita abrir HTML crudo
+        // de Supabase Storage y garantiza que el estado actual (APROBADA/RECHAZADA/etc.) salga al día.
+        if (Platform.OS === 'web') {
+          await generadorFormatoPDFService.regenerarYDescargarPDF(perfil, sol.espacio, sol);
+          return;
+        }
+
+        // En Móvil: si existe un PDF binario real en Storage y el estado no ha cambiado, abrir vía Signed URL (300 s)
         const docPDF = sol.documentos.find((d) => d.tipo_documento === 'formato_pdf_prellenado');
 
-        if (docPDF?.storage_path && !docPDF.storage_path.startsWith('demo/')) {
+        if (
+          docPDF?.storage_path &&
+          !docPDF.storage_path.startsWith('demo/') &&
+          docPDF.mime_type === 'application/pdf' &&
+          sol.estado === 'pendiente'
+        ) {
           const signedUrl = await repositorios.documentos.obtenerUrlFirmada(
             docPDF,
             SIGNED_URL_TTL_SEGUNDOS,
@@ -164,7 +177,7 @@ export default function MisSolicitudesScreen() {
           }
         }
 
-        // Respaldo seguro: regenerar formato con datos escapados en cliente
+        // Regeneración segura en cliente con el estado más reciente
         await generadorFormatoPDFService.regenerarYDescargarPDF(perfil, sol.espacio, sol);
       } catch (err) {
         console.error('[MisSolicitudes] Error al descargar PDF:', err);

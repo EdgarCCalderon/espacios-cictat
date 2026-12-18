@@ -8,7 +8,12 @@ import type { User } from '@supabase/supabase-js';
 import { Platform } from 'react-native';
 
 import { esRutaStorageSegura } from '@/application/security/fileSecurity';
-import { esFechaISOValida, esUUIDValido, exigirUUID } from '@/application/security/sanitizer';
+import {
+  esFechaISOValida,
+  esUUIDValido,
+  exigirUUID,
+  sanitizarUrlImagenPublica,
+} from '@/application/security/sanitizer';
 import { ErrorAuth } from '@/domain/errors/ErrorAuth';
 import type {
   DocumentoSolicitud,
@@ -29,6 +34,7 @@ import type {
 import type {
   CambioEnVivo,
   EntradaCrearSolicitudDemo,
+  EntradaSubirFotoEspacio,
   FiltroLogsSeguridad,
   IAutenticacionGateway,
   ICambiosEnVivoGateway,
@@ -137,7 +143,11 @@ export const mapearErrorAuth = (err: unknown): ErrorAuth => {
     );
   }
   if (code === 'user_already_exists' || code === 'email_exists' || /already registered|already been registered/i.test(message)) {
-    return new ErrorAuth('usuario_existente', 'Ya existe una cuenta con ese correo.', detalle);
+    return new ErrorAuth(
+      'usuario_existente',
+      'No fue posible completar el acceso o registro. Verifica tus credenciales o intenta iniciar sesión.',
+      detalle,
+    );
   }
   if (code === 'weak_password' || /password should be|weak password/i.test(message)) {
     return new ErrorAuth('password_debil', `La contraseña es muy débil. ${message}`.trim(), detalle, {
@@ -190,7 +200,10 @@ export class SupabaseAutenticacionGateway implements IAutenticacionGateway {
     // Con confirmación de correo activa, un correo ya registrado NO devuelve error:
     // devuelve un usuario "falso" sin identidades (anti-enumeración).
     if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
-      throw new ErrorAuth('usuario_existente', 'Ya existe una cuenta con ese correo.');
+      throw new ErrorAuth(
+        'usuario_existente',
+        'No fue posible completar el acceso o registro. Verifica tus credenciales o intenta iniciar sesión.',
+      );
     }
     return { usuario: aUsuarioAuth(data.user), sesionActiva: !!data.session };
   }
@@ -245,6 +258,44 @@ export class SupabaseEspacioRepository implements IEspacioRepository {
       .single();
     lanzarSiError('No se pudo actualizar el espacio (espacios)', res);
     return res.data as Espacio;
+  }
+
+  async subirFoto(entrada: EntradaSubirFotoEspacio): Promise<string> {
+    exigirUUID(entrada.espacioId, 'identificador del espacio');
+    const nombre = (entrada.nombreSeguro ?? '').trim();
+    if (!/^[a-z0-9_-]+\.(jpg|jpeg|png)$/i.test(nombre) || !esRutaStorageSegura(nombre)) {
+      throw new Error('Nombre de archivo inválido para subir la fotografía del espacio.');
+    }
+
+    const { error: uploadError } = await supabase.storage
+      .from(BUCKETS.espaciosFotos)
+      .upload(nombre, entrada.datos, {
+        contentType: entrada.mimeType,
+        upsert: true,
+        cacheControl: '3600',
+      });
+
+    if (uploadError) {
+      const hintStorage =
+        /policy|permission|unauthorized|forbidden|403|rls/i.test(uploadError.message)
+          ? 'Verifica en Supabase Storage que el bucket "espacios-fotos" permita INSERT/UPDATE a administradores autenticados.'
+          : undefined;
+      lanzarSiError('No se pudo subir la fotografía del espacio (espacios-fotos)', {
+        error: {
+          message: uploadError.message,
+          ...(hintStorage ? { hint: hintStorage } : {}),
+        },
+      });
+    }
+
+    const { data } = supabase.storage.from(BUCKETS.espaciosFotos).getPublicUrl(nombre);
+    const urlPublica = sanitizarUrlImagenPublica(data?.publicUrl);
+    if (!urlPublica) {
+      throw new Error(
+        'No se pudo obtener una URL pública HTTPS válida tras subir la fotografía al bucket espacios-fotos.',
+      );
+    }
+    return urlPublica;
   }
 }
 

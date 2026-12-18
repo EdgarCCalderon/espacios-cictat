@@ -8,22 +8,44 @@
  *   `<Redirect href="/" />` sin renderizar ningún componente administrativo,
  *   registrando `INTENTO_ACCESO_RUTA_ADMIN` si hay usuario autenticado sin rol admin.
  */
-import { Redirect, Slot } from 'expo-router';
+import { Redirect, Slot, useRouter } from 'expo-router';
 import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { ActivityIndicator, Text } from 'react-native-paper';
+import { ActivityIndicator, Button, Text } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { repositorios } from '@/infrastructure/repositories';
+import {
+  RepositorioError,
+  errorInfoDesde,
+  repositorios,
+  type ErrorInfo,
+} from '@/infrastructure/repositories';
 import { TABLAS } from '@/infrastructure/supabase/tables';
+import { ErrorPanel } from '@/presentation/components/common/ErrorPanel';
 import { useAuth } from '@/presentation/context/AuthContext';
-import { cictatColors, spacing } from '@/presentation/theme/cictatTheme';
+import { cictatColors, radius, spacing } from '@/presentation/theme/cictatTheme';
 
-type EstadoVerificacion = 'pendiente' | 'autorizado' | 'denegado';
+type EstadoVerificacion = 'pendiente' | 'autorizado' | 'denegado' | 'error_red';
+
+const esErrorPermisoOSesion = (err: unknown): boolean => {
+  if (err instanceof RepositorioError) {
+    return (
+      err.status === 401 ||
+      err.status === 403 ||
+      err.code === '42501' ||
+      err.code === 'PGRST301' ||
+      err.code === 'PGRST302'
+    );
+  }
+  return false;
+};
 
 export default function AdminLayout() {
+  const router = useRouter();
   const { user, perfil, isAdmin, isLoading } = useAuth();
   const [estadoRemoto, setEstadoRemoto] = useState<EstadoVerificacion>('pendiente');
+  const [errorVerificacion, setErrorVerificacion] = useState<ErrorInfo | null>(null);
+  const [intentoVerificacion, setIntentoVerificacion] = useState(0);
   const eventoRegistradoRef = useRef<string | null>(null);
 
   const registrarIntentoNoAutorizado = (usuarioId: string, rolDetectado: string | null) => {
@@ -45,17 +67,20 @@ export default function AdminLayout() {
     if (isLoading) return;
 
     if (!user) {
+      setErrorVerificacion(null);
       setEstadoRemoto('denegado');
       return;
     }
 
     if (!isAdmin) {
+      setErrorVerificacion(null);
       registrarIntentoNoAutorizado(user.id, perfil?.rol ?? null);
       setEstadoRemoto('denegado');
       return;
     }
 
     let cancelado = false;
+    setErrorVerificacion(null);
     setEstadoRemoto('pendiente');
 
     repositorios.perfiles
@@ -63,21 +88,29 @@ export default function AdminLayout() {
       .then((perfilRemoto) => {
         if (cancelado) return;
         if (perfilRemoto && perfilRemoto.rol === 'administrador') {
+          setErrorVerificacion(null);
           setEstadoRemoto('autorizado');
         } else {
           registrarIntentoNoAutorizado(user.id, perfilRemoto?.rol ?? null);
           setEstadoRemoto('denegado');
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (cancelado) return;
-        setEstadoRemoto('denegado');
+        if (esErrorPermisoOSesion(err)) {
+          setEstadoRemoto('denegado');
+          return;
+        }
+        // Error transitorio de red o servidor: mantenemos fail-closed sin expulsar al admin
+        // y ofrecemos un reintento explícito.
+        setErrorVerificacion(errorInfoDesde('Verificación de sesión administrativa', err));
+        setEstadoRemoto('error_red');
       });
 
     return () => {
       cancelado = true;
     };
-  }, [isLoading, user, isAdmin, perfil?.rol]);
+  }, [isLoading, user, isAdmin, perfil?.rol, intentoVerificacion]);
 
   // Mientras carga sesión o se valida el rol directo contra Supabase: nunca renderizar <Slot />.
   if (isLoading) {
@@ -93,9 +126,43 @@ export default function AdminLayout() {
     );
   }
 
-  // Sin sesión o sin rol admin local: redirección inmediata sin renderizar UI administrativa.
+  // Sin sesión o sin rol admin confirmado: redirección inmediata sin renderizar UI administrativa.
   if (!user || !isAdmin || estadoRemoto === 'denegado') {
     return <Redirect href="/" />;
+  }
+
+  // Fallo de conectividad transitorio: fail-closed (no se renderiza <Slot />) con botón Reintentar.
+  if (estadoRemoto === 'error_red') {
+    const info =
+      errorVerificacion ??
+      errorInfoDesde(
+        'Verificación de sesión administrativa',
+        new Error('No se pudo contactar al servidor para confirmar tus permisos administrativos.'),
+      );
+
+    return (
+      <SafeAreaView style={styles.safe}>
+        <View style={styles.centro}>
+          <View style={styles.errorWrap}>
+            <ErrorPanel
+              error={info}
+              titulo="No se pudo verificar tu sesión administrativa"
+              onReintentar={() => setIntentoVerificacion((n) => n + 1)}
+            />
+            <Button
+              mode="outlined"
+              icon="arrow-left"
+              onPress={() => router.replace('/')}
+              textColor={cictatColors.carbon}
+              style={styles.btnVolver}
+              labelStyle={styles.btnVolverLabel}
+            >
+              Volver al catálogo
+            </Button>
+          </View>
+        </View>
+      </SafeAreaView>
+    );
   }
 
   if (estadoRemoto === 'pendiente') {
@@ -124,4 +191,16 @@ const styles = StyleSheet.create({
     gap: spacing.md,
   },
   subtitulo: { color: cictatColors.textSecondary },
+  errorWrap: {
+    width: '100%',
+    maxWidth: 520,
+    gap: spacing.md,
+  },
+  btnVolver: {
+    alignSelf: 'flex-start',
+    borderRadius: radius.md,
+    borderColor: cictatColors.carbon,
+    borderWidth: 1.5,
+  },
+  btnVolverLabel: { fontWeight: '700' },
 });

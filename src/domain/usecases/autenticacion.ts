@@ -98,16 +98,46 @@ export const limpiarNombre = (n: string): string => n.trim().replace(/\s+/g, ' '
 // Redirección posterior al login
 // ─────────────────────────────────────────────────────────────────────────────
 
+const PREFIJOS_RUTA_INTERNA_SEGURA: readonly RegExp[] = [
+  /^\/($|\?)/,
+  /^\/admin($|\?)/,
+  /^\/guia($|\?)/,
+  /^\/espacio\/[a-zA-Z0-9_-]+($|\?)/,
+  /^\/solicitud\/(nueva|confirmacion|mis-solicitudes)($|\?)/,
+];
+
 /**
  * ¿`ruta` es una ruta interna segura para redirigir? Evita open-redirects
- * (`//evil.com`, `https://…`, `javascript:`) y bucles hacia `/auth`.
+ * (`//evil.com`, `/%2f/evil.com`, `/\evil.com`, `https://…`, `javascript:`)
+ * y bucles hacia `/auth`, validando tras decodificar percent-encoding contra
+ * una lista blanca de rutas internas de la app.
  */
 export const esRutaInternaSegura = (ruta: string | null | undefined): ruta is string => {
   if (!ruta) return false;
-  if (!ruta.startsWith('/') || ruta.startsWith('//')) return false;
-  if (/[\\\r\n\t]|:\/\//.test(ruta)) return false;
-  if (ruta === '/auth' || ruta.startsWith('/auth/') || ruta.startsWith('/auth?')) return false;
-  return true;
+
+  const verificarTexto = (texto: string): boolean => {
+    if (!texto.startsWith('/') || texto.startsWith('//')) return false;
+    if (/[\\\r\n\t]|:\/\/|\.\./.test(texto)) return false;
+    if (texto === '/auth' || texto.startsWith('/auth/') || texto.startsWith('/auth?')) return false;
+    return true;
+  };
+
+  if (!verificarTexto(ruta)) return false;
+
+  // Decodifica hasta 2 niveles para neutralizar evasiones como `/%2f/evil.com` o `/%252f/evil.com`
+  let decodificada = ruta;
+  for (let i = 0; i < 2; i += 1) {
+    try {
+      const siguiente = decodeURIComponent(decodificada);
+      if (siguiente === decodificada) break;
+      decodificada = siguiente;
+      if (!verificarTexto(decodificada)) return false;
+    } catch {
+      return false;
+    }
+  }
+
+  return PREFIJOS_RUTA_INTERNA_SEGURA.some((re) => re.test(decodificada));
 };
 
 export const etiquetaRol = (rol: RolUsuario): string => ETIQUETA_ROL[rol];

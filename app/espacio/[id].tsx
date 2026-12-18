@@ -9,7 +9,7 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { ActivityIndicator, Button, IconButton, Snackbar, Text } from 'react-native-paper';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -333,14 +333,10 @@ export default function EspacioDetalleScreen() {
                 ) : null}
               </View>
 
-              {/* ── Galería de Fotografías de la Sala (hasta 3 imágenes JPG) ── */}
+              {/* ── Galería adicional (sólo cuando existen 2 o más fotografías) ── */}
               {(() => {
                 const fotos = obtenerImagenesEspacio(espacio);
-                const slotsPlaceholders = [
-                  { etiqueta: 'Foto 1 (.jpg)', desc: 'Vista principal y acceso al aula' },
-                  { etiqueta: 'Foto 2 (.jpg)', desc: 'Pizarrón, proyector y equipamiento' },
-                  { etiqueta: 'Foto 3 (.jpg)', desc: 'Distribución, contactos y climatización' },
-                ];
+                if (fotos.length <= 1) return null;
 
                 return (
                   <View style={[styles.galeriaCard, getTerracottaShadow({ border: 'structural' })]}>
@@ -353,48 +349,29 @@ export default function EspacioDetalleScreen() {
                           Galería Fotográfica de la Sala
                         </Text>
                         <Text variant="bodySmall" style={styles.galeriaSub}>
-                          {fotos.length > 0
-                            ? `${fotos.length} ${fotos.length === 1 ? 'fotografía registrada' : 'fotografías registradas'} de este espacio`
-                            : 'Espacios preparados para hasta 3 fotografías (.jpg) de la sala'}
+                          {fotos.length} fotografías registradas de este espacio
                         </Text>
                       </View>
                     </View>
 
-                    {fotos.length > 0 ? (
-                      <View style={styles.galeriaFotosGrid}>
-                        {fotos.map((url, i) => (
-                          <View key={i} style={styles.fotoCard}>
-                            <Image source={{ uri: url }} style={styles.fotoImg} resizeMode="cover" />
+                    <View style={styles.galeriaFotosGrid}>
+                      {fotos.map((url, i) => (
+                        <View key={`${i}-${url}`} style={styles.fotoCard}>
+                          <EspacioImage
+                            uri={url}
+                            codigoEspacio={espacio.codigo_espacio}
+                            style={styles.fotoImg}
+                            compact
+                          >
                             <View style={styles.fotoBadge}>
                               <Text variant="labelSmall" style={styles.fotoBadgeTexto}>
                                 Foto {i + 1} de {fotos.length}
                               </Text>
                             </View>
-                          </View>
-                        ))}
-                      </View>
-                    ) : (
-                      <View style={styles.placeholdersGrid}>
-                        {slotsPlaceholders.map((slot, i) => (
-                          <View key={i} style={styles.placeholderSlot}>
-                            <View style={styles.placeholderIconoWrap}>
-                              <MaterialCommunityIcons name="camera-outline" size={24} color="#71717A" />
-                            </View>
-                            <Text variant="labelMedium" style={styles.placeholderTitulo}>
-                              {slot.etiqueta}
-                            </Text>
-                            <Text variant="bodySmall" style={styles.placeholderDesc}>
-                              {slot.desc}
-                            </Text>
-                            <View style={styles.placeholderPill}>
-                              <Text variant="labelSmall" style={styles.placeholderPillTexto}>
-                                Espacio JPG Reservado
-                              </Text>
-                            </View>
-                          </View>
-                        ))}
-                      </View>
-                    )}
+                          </EspacioImage>
+                        </View>
+                      ))}
+                    </View>
                   </View>
                 );
               })()}
@@ -704,7 +681,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     overflow: 'hidden',
     position: 'relative',
-    backgroundColor: '#000',
+    backgroundColor: cictatColors.surface,
   },
   fotoImg: {
     width: '100%',
@@ -723,56 +700,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 10,
     fontWeight: '700',
-  },
-  placeholdersGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-  },
-  placeholderSlot: {
-    flex: 1,
-    minWidth: 160,
-    backgroundColor: '#F8FAFC',
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderStyle: 'dashed',
-    padding: spacing.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    minHeight: 130,
-  },
-  placeholderIconoWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: radius.pill,
-    backgroundColor: '#EDF2F7',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  placeholderTitulo: {
-    color: cictatColors.carbon,
-    fontWeight: '800',
-    textAlign: 'center',
-  },
-  placeholderDesc: {
-    color: '#64748B',
-    textAlign: 'center',
-    lineHeight: 16,
-    fontSize: 11,
-  },
-  placeholderPill: {
-    backgroundColor: '#E2E8F0',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: radius.pill,
-    marginTop: 2,
-  },
-  placeholderPillTexto: {
-    color: '#475569',
-    fontWeight: '800',
-    fontSize: 10,
   },
 
   seccion: { gap: spacing.md },

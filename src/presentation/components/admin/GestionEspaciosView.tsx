@@ -8,7 +8,7 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import * as DocumentPicker from 'expo-document-picker';
 import React, { useState } from 'react';
-import { Image, ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import {
   Button,
   Dialog,
@@ -19,7 +19,8 @@ import {
   TextInput,
 } from 'react-native-paper';
 
-import { sanitizeInputONull, sanitizarUrlImagen } from '@/application/security/sanitizer';
+import type { ArchivoEntrada } from '@/application/security/fileSecurity';
+import { sanitizeInputONull, sanitizarUrlImagenPublica } from '@/application/security/sanitizer';
 import { obtenerImagenesEspacio, type Espacio, type UUID } from '@/domain/models';
 import { BadgeEstadoEspacio, BadgeExclusivo } from '../catalogo/Badges';
 import { EspacioImage } from '../common/EspacioImage';
@@ -35,6 +36,7 @@ export interface GestionEspaciosViewProps {
   procesandoId: string | null;
   onToggleEstado: (espacioId: UUID, estaActivo: boolean) => Promise<boolean>;
   onActualizarEspacio: (espacioId: UUID, datos: Partial<Espacio>) => Promise<boolean>;
+  onSubirFotoEspacio: (espacioId: UUID, codigoEspacio: string, archivo: ArchivoEntrada) => Promise<string>;
 }
 
 export const GestionEspaciosView: React.FC<GestionEspaciosViewProps> = ({
@@ -42,6 +44,7 @@ export const GestionEspaciosView: React.FC<GestionEspaciosViewProps> = ({
   procesandoId,
   onToggleEstado,
   onActualizarEspacio,
+  onSubirFotoEspacio,
 }) => {
   const [editando, setEditando] = useState<Espacio | null>(null);
   const [capacidadTxt, setCapacidadTxt] = useState('');
@@ -49,6 +52,8 @@ export const GestionEspaciosView: React.FC<GestionEspaciosViewProps> = ({
   const [reglamentoTxt, setReglamentoTxt] = useState('');
   const [imagenes, setImagenes] = useState<string[]>(['', '', '']);
   const [errorCapacidad, setErrorCapacidad] = useState<string | null>(null);
+  const [errorFoto, setErrorFoto] = useState<string | null>(null);
+  const [subiendoIdx, setSubiendoIdx] = useState<number | null>(null);
 
   const abrirEdicion = (espacio: Espacio) => {
     setEditando(espacio);
@@ -58,36 +63,68 @@ export const GestionEspaciosView: React.FC<GestionEspaciosViewProps> = ({
     const imgs = obtenerImagenesEspacio(espacio);
     setImagenes([imgs[0] ?? '', imgs[1] ?? '', imgs[2] ?? '']);
     setErrorCapacidad(null);
+    setErrorFoto(null);
+    setSubiendoIdx(null);
+  };
+
+  const cerrarEdicion = () => {
+    if (subiendoIdx !== null) return;
+    setEditando(null);
+    setErrorFoto(null);
   };
 
   const seleccionarFotoJpg = async (idx: number) => {
+    if (!editando || subiendoIdx !== null) return;
     try {
       const res = await DocumentPicker.getDocumentAsync({
-        type: ['image/jpeg', 'image/jpg'],
+        type: ['image/jpeg', 'image/jpg', 'image/png'],
         copyToCacheDirectory: true,
       });
-      if (!res.canceled && res.assets && res.assets.length > 0) {
-        const uriSegura = sanitizarUrlImagen(res.assets[0].uri);
-        if (!uriSegura) return;
-        const copia = [...imagenes];
-        copia[idx] = uriSegura;
-        setImagenes(copia);
-      }
+      if (res.canceled || !res.assets || res.assets.length === 0) return;
+
+      const asset = res.assets[0];
+      setSubiendoIdx(idx);
+      setErrorFoto(null);
+
+      const urlPublica = await onSubirFotoEspacio(editando.id, editando.codigo_espacio, {
+        uri: asset.uri,
+        name: asset.name || `foto_${idx + 1}.jpg`,
+        mimeType: asset.mimeType,
+        size: asset.size,
+      });
+
+      setImagenes((prev) => {
+        const copia = [...prev];
+        copia[idx] = urlPublica;
+        return copia;
+      });
     } catch (err) {
-      console.warn('[GestionEspacios] Error seleccionando JPG:', err);
+      const e = err as { message?: string; hint?: string | null };
+      const detalle = e?.hint ? `${e.message ?? 'Error al subir la fotografía.'} ${e.hint}` : e?.message;
+      setErrorFoto(detalle || 'No se pudo validar o subir la fotografía a Storage.');
+    } finally {
+      setSubiendoIdx(null);
     }
   };
 
   const guardarEdicion = async () => {
-    if (!editando) return;
+    if (!editando || subiendoIdx !== null) return;
     const cap = Number.parseInt(capacidadTxt.trim(), 10);
     if (!Number.isFinite(cap) || cap < 1 || cap > 200) {
       setErrorCapacidad('Ingresa una capacidad válida (entre 1 y 200 personas).');
       return;
     }
 
+    const hayUrlInvalida = imagenes.some((s) => s.trim().length > 0 && !sanitizarUrlImagenPublica(s));
+    if (hayUrlInvalida) {
+      setErrorFoto(
+        'Todas las fotografías deben tener una URL pública válida que comience con https://.',
+      );
+      return;
+    }
+
     const imgsLimpias = imagenes
-      .map((s) => sanitizarUrlImagen(s))
+      .map((s) => sanitizarUrlImagenPublica(s))
       .filter((s): s is string => Boolean(s));
 
     const ok = await onActualizarEspacio(editando.id, {
@@ -98,6 +135,7 @@ export const GestionEspaciosView: React.FC<GestionEspaciosViewProps> = ({
     });
     if (ok) {
       setEditando(null);
+      setErrorFoto(null);
     }
   };
 
@@ -241,7 +279,7 @@ export const GestionEspaciosView: React.FC<GestionEspaciosViewProps> = ({
       <Portal>
         <Dialog
           visible={!!editando}
-          onDismiss={() => setEditando(null)}
+          onDismiss={cerrarEdicion}
           style={styles.dialog}
         >
           <Dialog.Title style={styles.titulo}>
@@ -300,31 +338,32 @@ export const GestionEspaciosView: React.FC<GestionEspaciosViewProps> = ({
               <View>
                 <TextInput
                   mode="outlined"
-                  label="URL de Imagen (opcional)"
+                  label="URL de Imagen principal (opcional)"
                   placeholder="https://…supabase.co/storage/v1/object/public/espacios-fotos/sala-1.jpg"
                   value={imagenes[0] ?? ''}
                   onChangeText={(v) => {
                     const copia = [...imagenes];
                     copia[0] = v;
                     setImagenes(copia);
+                    if (errorFoto) setErrorFoto(null);
                   }}
                   autoCapitalize="none"
                   autoCorrect={false}
                   keyboardType="url"
-                  error={!!(imagenes[0] ?? '').trim() && !sanitizarUrlImagen(imagenes[0])}
+                  error={!!(imagenes[0] ?? '').trim() && !sanitizarUrlImagenPublica(imagenes[0])}
                   left={<TextInput.Icon icon="image-outline" />}
                   style={styles.input}
                 />
-                {(imagenes[0] ?? '').trim() && !sanitizarUrlImagen(imagenes[0]) ? (
+                {(imagenes[0] ?? '').trim() && !sanitizarUrlImagenPublica(imagenes[0]) ? (
                   <HelperText type="error" visible padding="none">
-                    Ingresa una URL válida que empiece con https://
+                    Ingresa una URL pública válida que empiece con https://
                   </HelperText>
                 ) : (
                   <HelperText type="info" visible padding="none">
-                    Si subes una foto nueva a Storage, pega aquí su URL pública.
+                    Puedes pegar una URL pública HTTPS o subir directamente un JPG abajo.
                   </HelperText>
                 )}
-                {sanitizarUrlImagen(imagenes[0]) ? (
+                {sanitizarUrlImagenPublica(imagenes[0]) ? (
                   <EspacioImage
                     uri={imagenes[0]}
                     codigoEspacio={editando?.codigo_espacio ?? ''}
@@ -333,7 +372,7 @@ export const GestionEspaciosView: React.FC<GestionEspaciosViewProps> = ({
                 ) : null}
               </View>
 
-              {/* Apartado para subir hasta 3 fotografías del espacio */}
+              {/* Apartado para subir hasta 3 fotografías del espacio a Supabase Storage */}
               <View style={styles.seccionFotos}>
                 <View style={styles.seccionFotosHeader}>
                   <MaterialCommunityIcons name="image-multiple-outline" size={20} color={cictatColors.verde1} />
@@ -342,14 +381,22 @@ export const GestionEspaciosView: React.FC<GestionEspaciosViewProps> = ({
                       Galería Fotográfica del Espacio (Hasta 3 imágenes)
                     </Text>
                     <Text variant="bodySmall" style={styles.seccionFotosSub}>
-                      Solo se mostrarán al usuario cuando ingrese a la sala.
+                      Las fotos se validan, re-codifican a JPG limpio (máx. 5 MB) y se suben al bucket espacios-fotos.
                     </Text>
                   </View>
                 </View>
 
+                {errorFoto ? (
+                  <HelperText type="error" visible padding="none">
+                    {errorFoto}
+                  </HelperText>
+                ) : null}
+
                 <View style={styles.slotsFotosContenedor}>
                   {[0, 1, 2].map((idx) => {
                     const img = imagenes[idx];
+                    const imgValida = sanitizarUrlImagenPublica(img);
+                    const subiendoEsta = subiendoIdx === idx;
                     const titulos = [
                       'Foto 1 (.jpg) · Vista Principal',
                       'Foto 2 (.jpg) · Pizarrón y Pantalla',
@@ -367,11 +414,13 @@ export const GestionEspaciosView: React.FC<GestionEspaciosViewProps> = ({
                               compact
                               mode="text"
                               icon="trash-can-outline"
+                              disabled={subiendoIdx !== null}
                               textColor={cictatColors.danger}
                               onPress={() => {
                                 const copia = [...imagenes];
                                 copia[idx] = '';
                                 setImagenes(copia);
+                                if (errorFoto) setErrorFoto(null);
                               }}
                               labelStyle={styles.btnQuitarLabel}
                             >
@@ -380,31 +429,41 @@ export const GestionEspaciosView: React.FC<GestionEspaciosViewProps> = ({
                           ) : null}
                         </View>
 
-                        {img ? (
+                        {imgValida ? (
                           <View style={styles.previewFotoWrap}>
-                            <Image source={{ uri: img }} style={styles.previewFotoImg} resizeMode="cover" />
-                            <View style={styles.previewBadgeJpg}>
-                              <Text variant="labelSmall" style={styles.previewBadgeJpgTexto}>
-                                JPG Cargado
-                              </Text>
-                            </View>
+                            <EspacioImage
+                              uri={imgValida}
+                              codigoEspacio={editando?.codigo_espacio ?? ''}
+                              style={styles.previewFotoImg}
+                              compact
+                            >
+                              <View style={styles.previewBadgeJpg}>
+                                <Text variant="labelSmall" style={styles.previewBadgeJpgTexto}>
+                                  JPG en Storage
+                                </Text>
+                              </View>
+                            </EspacioImage>
                           </View>
                         ) : (
                           <View style={styles.slotFotoVacio}>
                             <MaterialCommunityIcons name="camera-plus-outline" size={22} color="#71717A" />
                             <Text variant="bodySmall" style={styles.slotFotoVacioTexto}>
-                              Espacio reservado para archivo JPG
+                              {subiendoEsta
+                                ? 'Validando y subiendo fotografía a Supabase Storage…'
+                                : 'Sube una fotografía JPG o PNG (máx. 5 MB)'}
                             </Text>
                             <Button
                               mode="outlined"
                               compact
                               icon="upload"
+                              loading={subiendoEsta}
+                              disabled={subiendoIdx !== null}
                               onPress={() => void seleccionarFotoJpg(idx)}
                               style={styles.btnSubirJpg}
                               labelStyle={styles.btnSubirJpgLabel}
                               textColor={cictatColors.carbon}
                             >
-                              Subir JPG
+                              {subiendoEsta ? 'Subiendo…' : 'Subir JPG'}
                             </Button>
                           </View>
                         )}
@@ -417,7 +476,8 @@ export const GestionEspaciosView: React.FC<GestionEspaciosViewProps> = ({
           </Dialog.ScrollArea>
           <Dialog.Actions style={styles.dialogActions}>
             <Button
-              onPress={() => setEditando(null)}
+              disabled={subiendoIdx !== null}
+              onPress={cerrarEdicion}
               textColor={cictatColors.textSecondary}
             >
               Cancelar
@@ -425,6 +485,7 @@ export const GestionEspaciosView: React.FC<GestionEspaciosViewProps> = ({
             <Button
               mode="contained"
               icon="content-save-outline"
+              disabled={subiendoIdx !== null || (!!editando && procesandoId === editando.id)}
               loading={!!editando && procesandoId === editando.id}
               onPress={() => void guardarEdicion()}
               buttonColor={cictatColors.verde1}
@@ -621,7 +682,7 @@ const styles = StyleSheet.create({
     height: 110,
     borderRadius: radius.sm,
     overflow: 'hidden',
-    backgroundColor: '#000',
+    backgroundColor: cictatColors.surface,
   },
   previewFotoImg: {
     width: '100%',

@@ -27,22 +27,42 @@ export function addDaysLocalISO(baseDate: Date, days: number): string {
 }
 
 /**
- * `true` si la fecha `YYYY-MM-DD` (en hora local) cae en sábado (6) o domingo (0).
- * Devuelve `false` si el formato es inválido.
+ * Parsea un `YYYY-MM-DD` estricto en hora local (12:00) y devuelve `null` si el
+ * formato o la fecha no existen en el calendario (evita rollover como `2026-02-31`).
+ */
+export function parseFechaISOLocalEstricta(fechaISO: string): Date | null {
+  if (typeof fechaISO !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(fechaISO)) return null;
+  const [y, m, d] = fechaISO.split('-').map(Number);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+  const fecha = new Date(y, m - 1, d, 12, 0, 0, 0);
+  if (
+    Number.isNaN(fecha.getTime()) ||
+    fecha.getFullYear() !== y ||
+    fecha.getMonth() !== m - 1 ||
+    fecha.getDate() !== d
+  ) {
+    return null;
+  }
+  return fecha;
+}
+
+/**
+ * `true` si la fecha `YYYY-MM-DD` válida (en hora local) cae en sábado (6) o domingo (0).
+ * Devuelve `false` si la fecha no es válida en el calendario.
  */
 export function esFinDeSemanaISO(fechaISO: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaISO)) return false;
-  const [y, m, d] = fechaISO.split('-').map(Number);
-  const fecha = new Date(y, (m ?? 1) - 1, d ?? 1, 12, 0, 0, 0);
-  if (Number.isNaN(fecha.getTime())) return false;
+  const fecha = parseFechaISOLocalEstricta(fechaISO);
+  if (!fecha) return false;
   const diaSemana = fecha.getDay();
   return diaSemana === 0 || diaSemana === 6;
 }
 
-/** `true` si `fechaISO` es un `YYYY-MM-DD` válido entre lunes y viernes (día laboral). */
+/** `true` si `fechaISO` es un `YYYY-MM-DD` real del calendario entre lunes y viernes (día laboral). */
 export function esDiaHabilISO(fechaISO: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaISO)) return false;
-  return !esFinDeSemanaISO(fechaISO);
+  const fecha = parseFechaISOLocalEstricta(fechaISO);
+  if (!fecha) return false;
+  const diaSemana = fecha.getDay();
+  return diaSemana !== 0 && diaSemana !== 6;
 }
 
 /**
@@ -66,17 +86,25 @@ export function getNextBusinessDayISO(baseDate: Date = new Date(), minDaysAhead:
 }
 
 /**
- * `true` si faltan al menos 24 horas, medidas en hora local, entre `ahora` y el
- * inicio del evento (`fechaISO` + `horaInicio` "HH:mm" o "HH:mm:ss").
+ * `true` si `fechaISO` existe en el calendario y faltan al menos 24 horas,
+ * medidas en hora local, entre `ahora` y el inicio del evento (`fechaISO` + `horaInicio`).
  */
 export function cumpleAnticipacion24Horas(
   fechaISO: string,
   horaInicio: string,
   ahora: Date = new Date(),
 ): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaISO) || !/^\d{2}:\d{2}(:\d{2})?$/.test(horaInicio)) return false;
-  const hhmm = horaInicio.slice(0, 5);
-  const inicio = new Date(`${fechaISO}T${hhmm}:00`); // sin "Z": se interpreta en hora local
-  if (Number.isNaN(inicio.getTime())) return false;
+  const fechaBase = parseFechaISOLocalEstricta(fechaISO);
+  if (!fechaBase || !/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(horaInicio)) return false;
+  const [hh, mm] = horaInicio.slice(0, 5).split(':').map(Number);
+  const inicio = new Date(
+    fechaBase.getFullYear(),
+    fechaBase.getMonth(),
+    fechaBase.getDate(),
+    hh,
+    mm,
+    0,
+    0,
+  );
   return inicio.getTime() - ahora.getTime() >= MS_24_HORAS;
 }

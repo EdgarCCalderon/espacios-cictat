@@ -22,10 +22,15 @@ export const VISTAS = {
   calendarioPublico: 'calendario_publico_disponibilidad',
 } as const;
 
-/** Buckets de Storage. `identificaciones` y `formatos_pdf` son PRIVADOS (sólo Signed URLs). */
+/**
+ * Buckets de Storage.
+ * - `identificaciones` y `formatos_pdf` son PRIVADOS (sólo Signed URLs).
+ * - `espacios-fotos` es el bucket público para las fotografías del catálogo de espacios.
+ */
 export const BUCKETS = {
   identificaciones: 'identificaciones',
   formatosPdf: 'formatos_pdf',
+  espaciosFotos: 'espacios-fotos',
   /** Bucket heredado de versiones anteriores (respaldo). */
   documentosSolicitud: 'documentos-solicitud',
 } as const;
