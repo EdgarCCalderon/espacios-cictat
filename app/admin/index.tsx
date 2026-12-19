@@ -31,7 +31,6 @@ import { ReportesEstadisticasView } from '@/presentation/components/admin/Report
 import { SeguridadLogsView } from '@/presentation/components/admin/SeguridadLogsView';
 import { BrushTitle } from '@/presentation/components/common/BrushTitle';
 import { ErrorPanel } from '@/presentation/components/common/ErrorPanel';
-import { EstadoVivoBadge } from '@/presentation/components/common/EstadoVivoBadge';
 import { useAuth } from '@/presentation/context/AuthContext';
 import {
   usePanelAdminController,
@@ -318,7 +317,6 @@ export default function PanelAdminScreen() {
             </View>
 
             <View style={styles.topHeaderRight}>
-              <EstadoVivoBadge estado={ctrl.estadoVivo} detalle={ctrl.detalleVivo} />
               <IconButton
                 icon="refresh"
                 size={20}

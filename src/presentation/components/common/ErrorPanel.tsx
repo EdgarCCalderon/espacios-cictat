@@ -1,6 +1,10 @@
 /**
- * <ErrorPanel /> — Muestra un error real de Supabase/PostgREST sin ocultar nada:
- * message, details, hint, code y status (más el JSON completo desplegable).
+ * <ErrorPanel /> — Aviso discreto y amigable para el usuario cuando ocurre un error.
+ *
+ * Por defecto sólo muestra un mensaje breve y calmado junto al botón "Reintentar"
+ * para no alarmar al cliente. El detalle técnico real (message, details, hint,
+ * code, status y JSON completo) permanece colapsado bajo "Ver detalle técnico"
+ * para depuración rápida.
  */
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import React, { useState } from 'react';
@@ -8,19 +12,20 @@ import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Button, Text } from 'react-native-paper';
 
 import type { ErrorInfo } from '@/infrastructure/repositories';
-import { cictatColors, getTerracottaShadow, radius, spacing } from '../../theme/cictatTheme';
+import { cictatColors, radius, spacing } from '../../theme/cictatTheme';
 
 export interface ErrorPanelProps {
   error: ErrorInfo;
   titulo?: string;
   onReintentar?: () => void;
-  /** Versión compacta (banner) cuando ya hay datos en pantalla. */
+  /** Versión aún más compacta (banner) cuando ya hay datos en pantalla. */
   compacto?: boolean;
 }
 
 const MAX_DETALLES = 400;
 
 export const ErrorPanel: React.FC<ErrorPanelProps> = ({ error, titulo, onReintentar, compacto }) => {
+  const [verDetalle, setVerDetalle] = useState(false);
   const [verJson, setVerJson] = useState(false);
   const detalles =
     error.detalles && error.detalles.length > MAX_DETALLES
@@ -30,61 +35,99 @@ export const ErrorPanel: React.FC<ErrorPanelProps> = ({ error, titulo, onReinten
   return (
     <View
       accessibilityRole="alert"
-      style={[styles.box, getTerracottaShadow({ border: 'structural' }), compacto && styles.compacto]}
+      style={[styles.box, compacto && styles.compacto]}
     >
-      <View style={styles.row}>
-        <MaterialCommunityIcons name="alert-circle" size={22} color={cictatColors.danger} />
-        <Text variant="titleSmall" style={styles.titulo}>
-          {titulo ?? error.contexto}
-        </Text>
+      <View style={styles.cabecera}>
+        <MaterialCommunityIcons
+          name="alert-circle-outline"
+          size={20}
+          color={cictatColors.ochre}
+        />
+        <View style={styles.textos}>
+          <Text variant="titleSmall" style={styles.titulo}>
+            {titulo ?? 'No se pudo cargar la información en este momento'}
+          </Text>
+          <Text variant="bodySmall" style={styles.subtitulo}>
+            Se detectó un problema temporal de conexión. Intenta nuevamente en unos segundos.
+          </Text>
+        </View>
       </View>
 
-      <Text variant="bodyMedium" selectable style={styles.mensaje}>
-        {error.mensaje}
-      </Text>
+      <View style={styles.acciones}>
+        {onReintentar ? (
+          <Button
+            mode="contained"
+            compact
+            icon="refresh"
+            onPress={onReintentar}
+            buttonColor={cictatColors.verde1}
+            textColor="#FFFFFF"
+            style={styles.btn}
+            labelStyle={styles.btnLabel}
+          >
+            Reintentar
+          </Button>
+        ) : null}
 
-      {detalles ? (
-        <Text variant="bodySmall" selectable style={styles.mono}>
-          <Text style={styles.bold}>details: </Text>
-          {detalles}
-        </Text>
-      ) : null}
-
-      {error.hint ? (
-        <Text variant="bodySmall" selectable style={styles.mono}>
-          <Text style={styles.bold}>hint: </Text>
-          {error.hint}
-        </Text>
-      ) : null}
-
-      {error.code || error.status !== null ? (
-        <Text variant="bodySmall" selectable style={styles.mono}>
-          {error.code ? `code: ${error.code}   ` : ''}
-          {error.status !== null ? `status: ${error.status}` : ''}
-        </Text>
-      ) : null}
-
-      <Pressable onPress={() => setVerJson((v) => !v)} accessibilityRole="button" hitSlop={8}>
-        <Text variant="labelMedium" style={styles.link}>
-          {verJson ? 'Ocultar JSON completo' : 'Ver JSON completo'}
-        </Text>
-      </Pressable>
-      {verJson ? (
-        <Text variant="bodySmall" selectable style={[styles.mono, styles.json]}>
-          {error.json}
-        </Text>
-      ) : null}
-
-      {onReintentar ? (
-        <Button
-          mode="contained"
-          icon="refresh"
-          onPress={onReintentar}
-          style={styles.btn}
-          labelStyle={styles.bold}
+        <Pressable
+          onPress={() => {
+            setVerDetalle((v) => {
+              if (v) setVerJson(false);
+              return !v;
+            });
+          }}
+          accessibilityRole="button"
+          hitSlop={8}
         >
-          Reintentar
-        </Button>
+          <Text variant="labelSmall" style={styles.linkDiscreto}>
+            {verDetalle ? 'Ocultar detalle técnico' : 'Ver detalle técnico'}
+          </Text>
+        </Pressable>
+      </View>
+
+      {verDetalle ? (
+        <View style={styles.detalleCaja}>
+          <Text variant="labelSmall" selectable style={styles.contextoTecnico}>
+            {error.contexto}
+          </Text>
+
+          <Text variant="bodySmall" selectable style={styles.mensajeTecnico}>
+            {error.mensaje}
+          </Text>
+
+          {detalles ? (
+            <Text variant="bodySmall" selectable style={styles.mono}>
+              <Text style={styles.bold}>details: </Text>
+              {detalles}
+            </Text>
+          ) : null}
+
+          {error.hint ? (
+            <Text variant="bodySmall" selectable style={styles.mono}>
+              <Text style={styles.bold}>hint: </Text>
+              {error.hint}
+            </Text>
+          ) : null}
+
+          {error.code || error.status !== null ? (
+            <Text variant="bodySmall" selectable style={styles.mono}>
+              {error.code ? `code: ${error.code}   ` : ''}
+              {error.status !== null ? `status: ${error.status}` : ''}
+            </Text>
+          ) : null}
+
+          <Pressable onPress={() => setVerJson((v) => !v)} accessibilityRole="button" hitSlop={8}>
+            <Text variant="labelSmall" style={styles.link}>
+              {verJson ? 'Ocultar JSON completo' : 'Ver JSON completo'}
+            </Text>
+          </Pressable>
+
+          {verJson ? (
+            <Text variant="bodySmall" selectable style={[styles.mono, styles.json]}>
+              {error.json}
+            </Text>
+          ) : null}
+        </View>
       ) : null}
     </View>
   );
@@ -93,26 +136,54 @@ export const ErrorPanel: React.FC<ErrorPanelProps> = ({ error, titulo, onReinten
 const styles = StyleSheet.create({
   box: {
     backgroundColor: cictatColors.surfaceElevated,
-    borderRadius: radius.lg,
-    padding: spacing.lg,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: cictatColors.borderSoft,
+    padding: spacing.md,
     gap: spacing.sm,
   },
-  compacto: { padding: spacing.md },
-  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  titulo: { color: cictatColors.carbon, fontWeight: '700', flex: 1 },
-  mensaje: { color: cictatColors.carbon, fontWeight: '700' },
+  compacto: { paddingVertical: spacing.sm + 2, paddingHorizontal: spacing.md },
+  cabecera: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+  textos: { flex: 1, gap: 2 },
+  titulo: { color: cictatColors.carbon, fontWeight: '700' },
+  subtitulo: { color: cictatColors.textSecondary },
+  acciones: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+    paddingLeft: 28,
+  },
+  btn: { borderRadius: radius.pill },
+  btnLabel: { fontWeight: '700', fontSize: 12 },
+  linkDiscreto: {
+    color: cictatColors.textSecondary,
+    textDecorationLine: 'underline',
+  },
+  detalleCaja: {
+    backgroundColor: cictatColors.surface,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: cictatColors.borderSoft,
+    padding: spacing.sm + 2,
+    gap: spacing.xs,
+    marginTop: spacing.xs,
+  },
+  contextoTecnico: { color: cictatColors.textSecondary, fontWeight: '700' },
+  mensajeTecnico: { color: cictatColors.carbon, fontWeight: '700' },
   bold: { fontWeight: '700' },
   mono: {
     color: cictatColors.textSecondary,
+    fontSize: 11,
     fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' }),
   },
   json: {
-    backgroundColor: cictatColors.surface,
+    backgroundColor: cictatColors.background,
     padding: spacing.sm,
     borderRadius: radius.sm,
   },
   link: { color: cictatColors.terracotta, fontWeight: '700', textDecorationLine: 'underline' },
-  btn: { alignSelf: 'flex-start', marginTop: spacing.xs },
 });
 
 export default ErrorPanel;

@@ -18,8 +18,8 @@ if (!isWeb) {
   require('react-native-url-polyfill/auto');
 }
 
-const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL ?? '';
-const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '';
+const SUPABASE_URL = (process.env.EXPO_PUBLIC_SUPABASE_URL ?? '').trim();
+const SUPABASE_ANON_KEY = (process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '').trim();
 
 /** URL a la que se conecta el cliente (para diagnóstico en UI). */
 export const supabaseUrl = SUPABASE_URL;

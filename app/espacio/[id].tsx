@@ -23,7 +23,6 @@ import {
 } from '@/presentation/components/common/AccesoDialogs';
 import { BrushTitle } from '@/presentation/components/common/BrushTitle';
 import { ErrorPanel } from '@/presentation/components/common/ErrorPanel';
-import { EstadoVivoBadge } from '@/presentation/components/common/EstadoVivoBadge';
 import { EspacioImage } from '@/presentation/components/common/EspacioImage';
 import { CalendarioMatriz } from '@/presentation/components/espacio/CalendarioMatriz';
 import { DateStrip } from '@/presentation/components/espacio/DateStrip';
@@ -187,7 +186,6 @@ export default function EspacioDetalleScreen() {
             </Text>
           </Pressable>
         ) : null}
-        <EstadoVivoBadge estado={c.estadoVivo} detalle={c.detalleVivo} />
       </View>
     </View>
   );

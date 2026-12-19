@@ -24,7 +24,6 @@ import { puedeAccederAEspacio } from '@/domain/usecases';
 import { AccesoPosgradoDialog } from '@/presentation/components/common/AccesoDialogs';
 import { BrushTitle } from '@/presentation/components/common/BrushTitle';
 import { ErrorPanel } from '@/presentation/components/common/ErrorPanel';
-import { EstadoVivoBadge } from '@/presentation/components/common/EstadoVivoBadge';
 import { CatalogoFiltros } from '@/presentation/components/catalogo/CatalogoFiltros';
 import { EspacioCard } from '@/presentation/components/catalogo/EspacioCard';
 import { SesionButton } from '@/presentation/components/catalogo/SesionButton';
@@ -51,8 +50,6 @@ export default function CatalogoScreen() {
     cargando,
     refrescando,
     error,
-    estadoVivo,
-    detalleVivo,
     recargar,
   } = useCatalogoController();
 
@@ -211,7 +208,6 @@ export default function CatalogoScreen() {
           <Text variant="labelMedium" style={styles.contador}>
             {espacios.length} espacio{espacios.length === 1 ? '' : 's'}
           </Text>
-          <EstadoVivoBadge estado={estadoVivo} detalle={detalleVivo} />
         </View>
 
         {/* Contenido */}
